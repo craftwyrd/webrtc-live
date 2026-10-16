@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, reactive, ref } from 'vue'
 import { useNatMap } from './useNatMap'
 import { connectionLabel, waitForIceGathering } from './webrtc'
+import { EMPTY_CONNECTION, readConnectionStats } from './connectionStats.mjs'
 
 export function useWhipPublisher() {
   const { withCurrentEip } = useNatMap()
@@ -9,6 +10,7 @@ export function useWhipPublisher() {
   const currentUrl = ref('')
   const devices = reactive({ cameras: [], microphones: [] })
   const stats = reactive({ bitrate: 0, fps: 0, resolution: '-', packetsSent: 0, rtt: '-' })
+  const connection = reactive({ ...EMPTY_CONNECTION })
 
   let peerConnection = null
   let previewElement = null
@@ -16,6 +18,7 @@ export function useWhipPublisher() {
   let capturedStreams = []
   let audioContext = null
   let statsTimer = null
+  let resourceUrl = ''
   let previous = { bytes: 0, frames: 0, time: 0 }
 
   function attachPreview(element) {
@@ -49,6 +52,7 @@ export function useWhipPublisher() {
 
     try {
       currentUrl.value = await withCurrentEip(baseUrl)
+      if (new URL(currentUrl.value, window.location.href).origin !== window.location.origin) throw new Error('推流凭证只能用于本站')
       const media = options.source === 'screen'
         ? await captureScreen(options)
         : await captureCamera(options)
@@ -76,11 +80,20 @@ export function useWhipPublisher() {
       message.value = '正在与 SRS 协商'
       const response = await fetch(currentUrl.value, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/sdp', Accept: 'application/sdp' },
+        headers: { 'Content-Type': 'application/sdp', Accept: 'application/sdp', Authorization: `Bearer ${options.authorizationToken}` },
+        redirect: 'error',
         body: peerConnection.localDescription.sdp,
       })
-      if (!response.ok) throw new Error(`SRS 返回 ${response.status}`)
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}))
+        throw new Error(body.error || `SRS 返回 ${response.status}`)
+      }
 
+      const location = response.headers.get('Location')
+      if (location) {
+        const resource = new URL(location, new URL(currentUrl.value, window.location.href))
+        if (resource.origin === window.location.origin && /^\/rtc\/v1\/whip\/?$/.test(resource.pathname)) resourceUrl = resource.toString()
+      }
       await peerConnection.setRemoteDescription({ type: 'answer', sdp: await response.text() })
       await enumerateDevices()
       startStats()
@@ -195,12 +208,13 @@ export function useWhipPublisher() {
 
   async function readStats() {
     if (!peerConnection) return
-    const reports = await peerConnection.getStats()
+    const current = peerConnection
+    let reports
+    try { reports = await current.getStats() } catch { return }
+    if (current !== peerConnection) return
     let outboundVideo
-    let selectedPair
     reports.forEach((report) => {
       if (report.type === 'outbound-rtp' && report.kind === 'video') outboundVideo = report
-      if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.nominated) selectedPair = report
     })
 
     if (outboundVideo) {
@@ -214,7 +228,8 @@ export function useWhipPublisher() {
     }
     const settings = previewStream?.getVideoTracks()[0]?.getSettings()
     stats.resolution = settings?.width ? `${settings.width} × ${settings.height}` : '-'
-    if (selectedPair?.currentRoundTripTime != null) stats.rtt = `${Math.round(selectedPair.currentRoundTripTime * 1000)} ms`
+    Object.assign(connection, readConnectionStats(reports))
+    stats.rtt = connection.rtt
   }
 
   function stopStats() {
@@ -228,6 +243,9 @@ export function useWhipPublisher() {
 
   function cleanup() {
     stopStats()
+    Object.assign(connection, EMPTY_CONNECTION)
+    if (resourceUrl) fetch(resourceUrl, { method: 'DELETE', keepalive: true }).catch(() => {})
+    resourceUrl = ''
     if (peerConnection) {
       peerConnection.removeEventListener('connectionstatechange', handleConnectionState)
       peerConnection.close()
@@ -258,6 +276,7 @@ export function useWhipPublisher() {
     currentUrl,
     devices,
     stats,
+    connection,
     active: computed(() => ['connecting', 'connected'].includes(state.value)),
     attachPreview,
     enumerateDevices,

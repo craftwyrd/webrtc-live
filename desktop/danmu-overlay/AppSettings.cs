@@ -2,7 +2,7 @@ namespace CraftWyrd.DanmuOverlay;
 
 public sealed class AppSettings
 {
-  public string ServerUrl { get; set; } = "https://srs.drivod.top";
+  public string ServerUrl { get; set; } = "http://127.0.0.1:21080";
   public string App { get; set; } = "live";
   public string Stream { get; set; } = "livestream";
   public string VoiceIdentity { get; set; } = string.Empty;
@@ -20,7 +20,7 @@ public sealed class AppSettings
 
   public void Normalize()
   {
-    ServerUrl = string.IsNullOrWhiteSpace(ServerUrl) ? "https://srs.drivod.top" : ServerUrl.Trim();
+    ServerUrl = string.IsNullOrWhiteSpace(ServerUrl) ? "http://127.0.0.1:21080" : ServerUrl.Trim();
     App = string.IsNullOrWhiteSpace(App) ? "live" : App.Trim();
     Stream = string.IsNullOrWhiteSpace(Stream) ? "livestream" : Stream.Trim();
     VoiceIdentity = string.IsNullOrWhiteSpace(VoiceIdentity) ? $"overlay:{Guid.NewGuid():N}" : VoiceIdentity.Trim();

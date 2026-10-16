@@ -18,7 +18,8 @@ http_api {
         enabled on;
         type bearer;
         token "replace-with-a-long-random-srs-token";
-        rtc_bearer_enabled off;
+        # Node authenticates upstream; public rooms allow anonymous viewers.
+        rtc_bearer_enabled on;
     }
 }
 
@@ -41,16 +42,26 @@ rtc_server {
 }
 
 vhost __defaultVhost__ {
+    # 所有协议的推流（WHIP / RTMP 等）都必须通过应用鉴权。
+    # 单独运行 SRS 时，将 webrtc-live:21080 换成 SRS 可访问的 Node 内网地址。
+    http_hooks {
+        enabled on;
+        on_publish http://webrtc-live:21080/internal/srs/on-publish;
+        on_play http://webrtc-live:21080/internal/srs/on-play;
+    }
+
     rtc {
         enabled     on;
         rtmp_to_rtc on;
         rtc_to_rtmp on;
     }
+    # This application serves authenticated WebRTC playback only.
+    # Do not expose static FLV/HLS outputs that bypass room access checks.
     http_remux {
-        enabled on;
+        enabled off;
         mount [vhost]/[app]/[stream].flv;
     }
     hls {
-        enabled on;
+        enabled off;
     }
 }

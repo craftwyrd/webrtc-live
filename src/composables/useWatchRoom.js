@@ -1,5 +1,5 @@
-import { computed, reactive, ref } from 'vue'
-import { createDefaultRoom, fetchRoom, roomColors, roomKey } from './useRoomDirectory'
+import { computed, onScopeDispose, reactive, ref } from 'vue'
+import { createDefaultRoom, fetchRoom, fetchWatchAccess, roomColors, roomKey } from './useRoomDirectory'
 
 const PROFILE_STORAGE_KEY = 'craftwyrd-live.viewer-profile'
 const VIEWER_ID_STORAGE_KEY = 'craftwyrd-live.viewer-id'
@@ -130,7 +130,7 @@ function persistProfile(profile) {
   try {
     window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify({ name: profile.name, color: profile.color }))
   } catch {
-    // Private browsing or a full storage quota should not block room entry.
+    // 隐私浏览模式或存储空间不足不应阻止进入房间。
   }
 }
 
@@ -154,6 +154,11 @@ export function useWatchRoom() {
   const currentRoomKey = ref(roomMeta.id)
   const roomLoading = ref(false)
   const roomError = ref('')
+  const accessState = ref('checking')
+  const accessError = ref('')
+  const accessVersion = ref(null)
+  const roomVisibility = ref('public')
+  const canWatch = computed(() => accessState.value === 'allowed')
   const viewerProfile = reactive({
     id: visitorId,
     name: initialProfile.name,
@@ -166,6 +171,11 @@ export function useWatchRoom() {
   let reconnectTimer = null
   let presenceGeneration = 0
   let activeRoom = { app: 'live', stream: 'livestream' }
+  let accessRoomKey = ''
+  let accessGeneration = 0
+  let accessRequest = null
+  let roomLoadGeneration = 0
+  let disposed = false
   const profileRequests = new Map()
 
   const presenceIdentity = computed(() => ({
@@ -174,24 +184,70 @@ export function useWatchRoom() {
     connectionId,
   }))
 
-  async function loadRoom(app, stream) {
+  async function checkAccess(app, stream) {
+    if (disposed) return false
     const nextKey = roomKey(app, stream)
-    const roomChanged = currentRoomKey.value !== nextKey
+    if (accessRoomKey !== nextKey) {
+      accessGeneration += 1
+      accessRequest = null
+      accessRoomKey = nextKey
+      accessState.value = 'checking'
+      accessError.value = ''
+      accessVersion.value = null
+      roomVisibility.value = 'public'
+      disconnectPresence()
+      messages.value = []
+      Object.assign(roomMeta, createDefaultRoom(app, stream))
+      currentRoomKey.value = nextKey
+    }
+    if (accessRequest) return accessRequest
+    const generation = accessGeneration
+    accessRequest = fetchWatchAccess(app, stream).then((result) => {
+      if (disposed || generation !== accessGeneration) return false
+      if (!result.canWatch) throw Object.assign(new Error('此房间仅对获邀账号开放，请联系主播。'), { status: 403 })
+      roomVisibility.value = result.visibility === 'private' ? 'private' : 'public'
+      accessVersion.value = result.accessVersion == null ? null : String(result.accessVersion)
+      accessState.value = 'allowed'
+      accessError.value = ''
+      return true
+    }).catch((reason) => {
+      if (!disposed && generation === accessGeneration) denyAccess(reason)
+      return false
+    }).finally(() => {
+      if (generation === accessGeneration) accessRequest = null
+    })
+    return accessRequest
+  }
+
+  function denyAccess(reason) {
+    accessState.value = reason.status === 401 ? 'login' : reason.status === 403 ? 'denied' : 'error'
+    accessError.value = reason.message || '暂时无法确认观看权限，请重试'
+    disconnectPresence()
+    messages.value = []
+  }
+
+  async function loadRoom(app, stream) {
+    if (!await checkAccess(app, stream)) return null
+    const nextKey = roomKey(app, stream)
+    if (disposed || accessRoomKey !== nextKey || !canWatch.value) return null
+    const generation = ++roomLoadGeneration
     roomLoading.value = true
     roomError.value = ''
     try {
       const nextRoom = await fetchRoom(app, stream) || createDefaultRoom(app, stream)
+      if (disposed || generation !== roomLoadGeneration || !canWatch.value || accessRoomKey !== nextKey) return null
       Object.assign(roomMeta, nextRoom)
       Object.assign(roomMeta.host, nextRoom.host)
       currentRoomKey.value = nextKey
-      if (roomChanged) messages.value = []
       connectPresence(app, stream)
       return roomMeta
     } catch (reason) {
+      if (disposed || generation !== roomLoadGeneration) return null
+      if (reason.status === 401 || reason.status === 403) denyAccess(reason)
       roomError.value = reason.message || String(reason)
       throw reason
     } finally {
-      roomLoading.value = false
+      if (generation === roomLoadGeneration) roomLoading.value = false
     }
   }
 
@@ -221,6 +277,7 @@ export function useWatchRoom() {
   }
 
   function connectPresence(app, stream) {
+    if (disposed || !canWatch.value || accessRoomKey !== roomKey(app, stream)) return
     activeRoom = { app, stream }
     const generation = ++presenceGeneration
     window.clearTimeout(reconnectTimer)
@@ -264,7 +321,7 @@ export function useWatchRoom() {
           else pending.reject(new Error(message.error || '用户名保存失败'))
         }
       } catch {
-        // Ignore malformed room messages.
+        // 忽略格式错误的房间消息。
       }
     })
     socket.addEventListener('close', () => {
@@ -272,11 +329,17 @@ export function useWatchRoom() {
       presenceConnected.value = false
       onlineUsers.value = []
       rejectProfileRequests('房间连接已断开，请重试')
-      reconnectTimer = window.setTimeout(() => connectPresence(activeRoom.app, activeRoom.stream), 1500)
+      reconnectTimer = window.setTimeout(async () => {
+        if (generation !== presenceGeneration) return
+        const allowed = await checkAccess(activeRoom.app, activeRoom.stream)
+        if (generation === presenceGeneration && allowed) connectPresence(activeRoom.app, activeRoom.stream)
+      }, 1500)
     })
   }
 
   function disconnectPresence() {
+    roomLoadGeneration += 1
+    roomLoading.value = false
     presenceGeneration += 1
     window.clearTimeout(reconnectTimer)
     rejectProfileRequests('房间连接已断开，请重试')
@@ -326,6 +389,12 @@ export function useWatchRoom() {
     messages.value = [{ id: messageId(), type: 'system', text: '聊天记录已在本地清空' }]
   }
 
+  onScopeDispose(() => {
+    disposed = true
+    accessGeneration += 1
+    disconnectPresence()
+  })
+
   return {
     roomMeta,
     avatarOptions,
@@ -335,9 +404,15 @@ export function useWatchRoom() {
     currentRoomKey,
     roomLoading,
     roomError,
+    accessState,
+    accessError,
+    accessVersion,
+    roomVisibility,
+    canWatch,
     presenceIdentity,
     presenceConnected,
     loadRoom,
+    checkAccess,
     disconnectPresence,
     updateProfile,
     sendMessage,

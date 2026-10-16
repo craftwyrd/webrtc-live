@@ -4,3 +4,16 @@ dist/
 .planning/
 test/artifacts/
 npm-debug.log*
+.env
+.env.*
+!.env.example
+deploy/.env
+deploy/.env.*
+!deploy/.env.example
+deploy/srs/rtc.conf
+deploy/livekit/livekit.yaml
+deploy/webrtc-live/
+deploy/redis/
+webrtc-live/
+backup/
+webrtc-live.tar

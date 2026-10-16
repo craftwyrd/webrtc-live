@@ -13,7 +13,7 @@ dotnet run --project .\DanmuOverlay.csproj
 
 The first launch defaults to:
 
-- Server: `https://srs.drivod.top`
+- Server: `http://127.0.0.1:21080` (change this to your deployed HTTPS domain)
 - App: `live`
 - Stream: `livestream`
 

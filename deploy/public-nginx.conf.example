@@ -1,5 +1,5 @@
-# Public HTTPS edge template.
-# Replace example.com and YOUR_HOME_TAILSCALE_IP before installing this file.
+# 公网 HTTPS 入口的 Nginx 模板。
+# 安装前请替换 example.com 和 YOUR_HOME_TAILSCALE_IP（家庭服务器的 Tailscale IP）。
 
 server {
     listen 80;
@@ -16,7 +16,11 @@ server {
 
     ssl_certificate /etc/letsencrypt/live/example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
-    client_max_body_size 4m;
+    client_max_body_size 6m;
+
+    location ^~ /internal/ {
+        deny all;
+    }
 
     location = /rtc/whep {
         return 308 https://$host/rtc/whep/;
@@ -64,8 +68,7 @@ server {
         proxy_connect_timeout 10s;
         proxy_read_timeout 30s;
 
-        # Add another proxy_redirect rule if the home proxy uses a hostname
-        # instead of example.com in upstream redirects.
+        # 如果家庭代理的重定向使用其他主机名，请为该主机名增加 proxy_redirect 规则。
         proxy_redirect http://example.com:20080/ https://example.com/;
     }
 }

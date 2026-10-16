@@ -1,11 +1,12 @@
-# Home-server Nginx template.
-# Replace YOUR_ROUTER_IP with the LAN address allowed to publish NATMap state.
-# Replace YOUR_TAILSCALE_CIDR if your private proxy network is different.
+# 家庭服务器的 Nginx 模板。
+# 将 YOUR_ROUTER_IP 替换为允许提交 NATMap 状态的路由器局域网 IP。
+# 将 YOUR_TAILSCALE_CIDR 替换为可信公网代理的 Tailscale IP/网段。
 
 server {
     listen 20080 default_server;
     listen [::]:20080 default_server;
     server_name _;
+    client_max_body_size 6m;
 
     location = /internal/srs-natmap {
         client_max_body_size 4k;
@@ -33,6 +34,10 @@ server {
         proxy_set_header Host $host;
         proxy_connect_timeout 5s;
         proxy_read_timeout 10s;
+    }
+
+    location ^~ /internal/ {
+        deny all;
     }
 
     location = /ws/presence {
@@ -74,7 +79,8 @@ server {
         allow 127.0.0.1;
         allow ::1;
         deny all;
-        proxy_pass http://127.0.0.1:1985;
+        # 必须经过 Node 的推流鉴权，不能直接转发到 SRS。
+        proxy_pass http://127.0.0.1:21080;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

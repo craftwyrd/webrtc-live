@@ -8,7 +8,7 @@ rtc:
 redis:
   address: livekit-redis:6379
 
-# Use the same key and secret as LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env.
+# 下面的 API 标识和密钥必须与 .env 中的 LIVEKIT_API_KEY、LIVEKIT_API_SECRET 一致。
 keys:
   replace-with-your-api-key: replace-with-a-long-random-secret
 

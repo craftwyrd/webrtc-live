@@ -1,8 +1,8 @@
 
 services:
   webrtc-live:
-    image: registry.cn-chengdu.aliyuncs.com/craftwyrd/webrtc-live:latest
-    container_name: webrtc-live
+    build: .
+    image: ${APP_IMAGE:-webrtc-live:local}
     restart: unless-stopped
     init: true
     depends_on:
@@ -11,10 +11,14 @@ services:
       - .env
     environment:
       NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 21080
+      SRS_API_ORIGIN: ${SRS_API_ORIGIN:-http://srs:1985}
+      SRS_HTTP_ORIGIN: ${SRS_HTTP_ORIGIN:-http://srs:8080}
     ports:
-      - "127.0.0.1:${PORT}:21080"
+      - "${APP_BIND:-127.0.0.1}:${PORT:-21080}:21080"
     volumes:
-      - ./webrtc-live:/var/lib/webrtc-live
+      - app-data:/var/lib/webrtc-live
     logging:
       driver: json-file
       options:
@@ -23,25 +27,67 @@ services:
     stop_grace_period: 15s
 
   srs:
-    image: ossrs/srs:v8
-    container_name: srs
+    image: ${SRS_IMAGE:-ossrs/srs:v8}
     restart: unless-stopped
     ports:
-      - "10080:10080/udp"
       - "1935:1935"
-      - "1985:1985"
-      - "1990:1990"
-      - "8003:8003/udp"
-      - "8003:8003"
-      - "8080:8080"
+      - "127.0.0.1:1985:1985"
+      - "${SRS_RTC_PORT:-8003}:8003/udp"
+      - "${SRS_RTC_PORT:-8003}:8003/tcp"
+      - "127.0.0.1:8080:8080"
     ulimits:
       nofile:
         soft: 100000
         hard: 100000
     environment:
-      CANDIDATE: ${SRS_CANDIDATE}
+      CANDIDATE: ${SRS_CANDIDATE:-127.0.0.1}
     volumes:
-      - ${SRS_CONF_DIR}/https.docker.conf:/usr/local/srs/conf/https.docker.conf:ro
-      - ${SRS_CONF_DIR}/edge.conf:/usr/local/srs/conf/edge.conf:ro
-      - ${SRS_CONF_DIR}/rtc.conf:/usr/local/srs/conf/rtc.conf:ro
+      - ./deploy/srs/rtc.conf:/usr/local/srs/conf/rtc.conf:ro
     command: ./objs/srs -c conf/rtc.conf
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  livekit:
+    profiles: [voice]
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    command: --config /etc/livekit.yaml
+    depends_on:
+      livekit-redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "7881:7881/tcp"
+      - "7882:7882/udp"
+    volumes:
+      - ./deploy/livekit/livekit.yaml:/etc/livekit.yaml:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  livekit-redis:
+    profiles: [voice]
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes --bind 0.0.0.0 --protected-mode yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  app-data:
+  redis-data:

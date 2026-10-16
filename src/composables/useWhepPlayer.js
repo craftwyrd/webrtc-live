@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, reactive, ref } from 'vue'
 import { useNatMap } from './useNatMap'
 import { connectionLabel, waitForIceGathering } from './webrtc'
+import { EMPTY_CONNECTION, readConnectionStats } from './connectionStats.mjs'
 
 export function useWhepPlayer() {
   const { withCurrentEip } = useNatMap()
@@ -8,10 +9,13 @@ export function useWhepPlayer() {
   const message = ref('等待开始')
   const currentUrl = ref('')
   const stats = reactive({ bitrate: 0, fps: 0, resolution: '-', packetsLost: 0, rtt: '-' })
+  const connection = reactive({ ...EMPTY_CONNECTION })
   let peerConnection = null
   let mediaStream = null
   let videoElement = null
   let statsTimer = null
+  let connectionGeneration = 0
+  let signalingController = null
   let previous = { bytes: 0, frames: 0, time: 0 }
 
   function attachVideo(element) {
@@ -21,40 +25,59 @@ export function useWhepPlayer() {
 
   async function start(baseUrl) {
     stop()
+    const generation = connectionGeneration
+    const controller = new AbortController()
+    signalingController = controller
     state.value = 'connecting'
-    message.value = '正在获取 IPv4 直连地址'
+    message.value = '正在获取媒体地址'
 
     try {
-      currentUrl.value = await withCurrentEip(baseUrl)
+      const resolvedUrl = await withCurrentEip(baseUrl)
+      if (generation !== connectionGeneration) return
+      currentUrl.value = resolvedUrl
       mediaStream = new MediaStream()
+      const currentStream = mediaStream
       if (videoElement) videoElement.srcObject = mediaStream
 
       peerConnection = new RTCPeerConnection({ bundlePolicy: 'max-bundle' })
-      peerConnection.addTransceiver('audio', { direction: 'recvonly' })
-      peerConnection.addTransceiver('video', { direction: 'recvonly' })
-      peerConnection.addEventListener('track', ({ track }) => {
-        if (!mediaStream.getTracks().some((current) => current.id === track.id)) {
-          mediaStream.addTrack(track)
+      const currentPeer = peerConnection
+      currentPeer.addTransceiver('audio', { direction: 'recvonly' })
+      currentPeer.addTransceiver('video', { direction: 'recvonly' })
+      currentPeer.addEventListener('track', ({ track }) => {
+        if (generation !== connectionGeneration) { track.stop(); return }
+        if (!currentStream.getTracks().some((current) => current.id === track.id)) {
+          currentStream.addTrack(track)
         }
         if (videoElement) videoElement.play().catch(() => {})
       })
       peerConnection.addEventListener('connectionstatechange', handleConnectionState)
 
-      const offer = await peerConnection.createOffer()
-      await peerConnection.setLocalDescription(offer)
-      await waitForIceGathering(peerConnection)
+      const offer = await currentPeer.createOffer()
+      if (generation !== connectionGeneration) return
+      await currentPeer.setLocalDescription(offer)
+      if (generation !== connectionGeneration) return
+      await waitForIceGathering(currentPeer)
+      if (generation !== connectionGeneration) return
 
       message.value = '正在与 SRS 协商'
       const response = await fetch(currentUrl.value, {
         method: 'POST',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/sdp', Accept: 'application/sdp' },
-        body: peerConnection.localDescription.sdp,
+        body: currentPeer.localDescription.sdp,
       })
-      if (!response.ok) throw new Error(`SRS 返回 ${response.status}`)
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}))
+        throw Object.assign(new Error(payload.error || `播放服务返回 ${response.status}`), { status: response.status })
+      }
 
-      await peerConnection.setRemoteDescription({ type: 'answer', sdp: await response.text() })
+      const sdp = await response.text()
+      if (generation !== connectionGeneration) return
+      await currentPeer.setRemoteDescription({ type: 'answer', sdp })
+      if (generation !== connectionGeneration) return
       startStats()
     } catch (error) {
+      if (generation !== connectionGeneration) return
       state.value = 'error'
       message.value = error.message || String(error)
       closePeerConnection()
@@ -78,12 +101,13 @@ export function useWhepPlayer() {
 
   async function readStats() {
     if (!peerConnection) return
-    const reports = await peerConnection.getStats()
+    const current = peerConnection
+    let reports
+    try { reports = await current.getStats() } catch { return }
+    if (current !== peerConnection) return
     let inboundVideo
-    let selectedPair
     reports.forEach((report) => {
       if (report.type === 'inbound-rtp' && report.kind === 'video') inboundVideo = report
-      if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.nominated) selectedPair = report
     })
 
     if (inboundVideo) {
@@ -96,7 +120,8 @@ export function useWhepPlayer() {
       previous = { bytes: inboundVideo.bytesReceived || 0, frames: framesDecoded, time: now }
     }
     if (videoElement?.videoWidth) stats.resolution = `${videoElement.videoWidth} × ${videoElement.videoHeight}`
-    if (selectedPair?.currentRoundTripTime != null) stats.rtt = `${Math.round(selectedPair.currentRoundTripTime * 1000)} ms`
+    Object.assign(connection, readConnectionStats(reports))
+    stats.rtt = connection.rtt
   }
 
   function stopStats() {
@@ -105,7 +130,11 @@ export function useWhepPlayer() {
   }
 
   function closePeerConnection() {
+    connectionGeneration += 1
+    signalingController?.abort()
+    signalingController = null
     stopStats()
+    Object.assign(connection, EMPTY_CONNECTION)
     if (peerConnection) {
       peerConnection.removeEventListener('connectionstatechange', handleConnectionState)
       peerConnection.close()
@@ -130,6 +159,7 @@ export function useWhepPlayer() {
     message,
     currentUrl,
     stats,
+    connection,
     active: computed(() => ['connecting', 'connected'].includes(state.value)),
     attachVideo,
     start,

@@ -240,7 +240,7 @@ public partial class MainWindow : Window
     }
     catch
     {
-      // Volume is retained locally and will apply after the microphone is enabled.
+      // 音量保存在本地，开启麦克风后生效。
     }
   }
 
@@ -253,7 +253,7 @@ public partial class MainWindow : Window
     }
     catch
     {
-      // Volume is retained locally and will apply after joining the voice room.
+      // 音量保存在本地，加入语音房后生效。
     }
   }
 
@@ -266,7 +266,7 @@ public partial class MainWindow : Window
     }
     catch
     {
-      // The next renderer update restores the slider if the participant has left.
+      // 如果成员已离开，下一次页面状态更新会恢复滑块。
     }
   }
 
@@ -279,7 +279,7 @@ public partial class MainWindow : Window
     }
     catch
     {
-      // The next renderer update restores the member state if the participant has left.
+      // 如果成员已离开，下一次页面更新会恢复成员状态。
     }
   }
 

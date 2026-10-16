@@ -86,14 +86,23 @@ select:disabled {
   top: 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(34px, 1fr) minmax(0, auto);
   align-items: center;
   min-height: 64px;
   padding: 0 max(20px, calc((100vw - 1480px) / 2));
   color: #f5f8f6;
   background: var(--dark);
   border-bottom: 1px solid #2a3533;
+  gap: 12px;
 }
+
+.topbar-right, .topbar-links, .topbar-account { display: flex; align-items: center; }
+.topbar-right { justify-content: flex-end; flex-wrap: wrap; gap: 8px 24px; min-width: 0; padding: 8px 0; }
+.topbar-links { flex-wrap: wrap; gap: 4px; }
+.topbar-links a { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 8px 12px; border: 1px solid transparent; border-radius: 6px; color: #d4dfdb; background: transparent; font-size: 13px; text-decoration: none; cursor: pointer; touch-action: manipulation; }
+.topbar-links a:hover { color: #ffffff; background: #25312e; }
+.topbar a:focus-visible, .topbar button:focus-visible { outline: 2px solid #a9e8dc; outline-offset: 2px; }
+.topbar-account { gap: 16px; padding-left: 24px; border-left: 1px solid #3c4945; }
 
 .brand {
   display: inline-flex;
@@ -794,10 +803,14 @@ h2 {
 
 @media (max-width: 680px) {
   .topbar {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: 34px minmax(0, 1fr);
     min-height: 58px;
     padding: 0 14px;
   }
+
+  .topbar-right { gap: 4px 12px; }
+  .topbar-links a { min-height: 44px; padding: 8px; font-size: 12px; }
+  .topbar-account { gap: 12px; padding-left: 0; border: 0; }
 
   .brand > span:last-child,
   .service-indicator {

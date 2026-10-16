@@ -142,7 +142,7 @@ public sealed class VoiceBridge : IAsyncDisposable
     }
     catch
     {
-      // The host process is exiting, so an already closed WebView is harmless.
+      // 宿主进程正在退出，WebView 已关闭时无需处理。
     }
 
     _webView?.Dispose();
@@ -231,7 +231,7 @@ public sealed class VoiceBridge : IAsyncDisposable
     }
     catch (JsonException)
     {
-      // Ignore malformed renderer messages and wait for the next state update.
+      // 忽略格式错误的页面消息，等待下一次状态更新。
     }
   }
 

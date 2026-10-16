@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import PhotoSwipeLightbox from 'photoswipe/lightbox'
 import 'photoswipe/style.css'
 import {
@@ -14,6 +14,7 @@ import {
   ImagePlus,
   LocateFixed,
   LoaderCircle,
+  LockKeyhole,
   LogOut,
   Mic,
   MicOff,
@@ -37,6 +38,8 @@ import { useNatMap } from '../composables/useNatMap'
 import { useWatchRoom } from '../composables/useWatchRoom'
 import { useWhepPlayer } from '../composables/useWhepPlayer'
 import { useLiveKitVoice } from '../composables/useLiveKitVoice'
+import { useAppConfig } from '../composables/useAppConfig'
+import ConnectionDetails from '../components/ConnectionDetails.vue'
 import '../watch.css'
 
 const video = ref(null)
@@ -115,12 +118,8 @@ imageLightbox.on('close', () => {
 
 const route = useRoute()
 const router = useRouter()
-const IPV4_SOURCE_HOST = 'srs.drivod.top'
-const IPV6_SOURCE_HOST = 'ipv6.drivod.top'
-const SRS_RTC_PORT = 8003
-const SRS_EIP = `${IPV4_SOURCE_HOST}:${SRS_RTC_PORT}`
-const IPV6_RTC_PORT = SRS_RTC_PORT
-const IPV6_EIP = `${IPV6_SOURCE_HOST}:${IPV6_RTC_PORT}`
+const config = useAppConfig()
+const IPV6_EIP = config.srs.ipv6Eip
 const CHAT_TEXT_MAX_LENGTH = 50
 const initialApp = routeSegment(route.query.app, 'live')
 const initialStream = routeSegment(route.query.stream, 'livestream')
@@ -132,6 +131,12 @@ const protocol = ref('https:')
 const host = ref('')
 const sourceHostPreset = ref('current')
 const playbackLine = ref('line1')
+const starting = ref(false)
+const accessRefreshing = ref(false)
+let disposed = false
+let accessTimer
+let roomSession = 0
+let playbackGeneration = 0
 const sourceUrl = ref(`/rtc/v1/whep/?app=${encodeURIComponent(initialApp)}&stream=${encodeURIComponent(initialStream)}&codec=h264`)
 
 const sourceDraft = reactive({
@@ -150,11 +155,13 @@ const natmap = useNatMap()
 const player = useWhepPlayer()
 const room = useWatchRoom()
 const voice = useLiveKitVoice()
-const { roomMeta, avatarOptions, viewerProfile, onlineUsers, messages, presenceConnected } = room
+const { roomMeta, avatarOptions, viewerProfile, onlineUsers, messages, presenceConnected, canWatch, accessState, accessError, accessVersion, roomVisibility } = room
 
 const isLive = computed(() => player.state.value === 'connected')
-const isConnecting = computed(() => player.state.value === 'connecting')
-const canStart = computed(() => Boolean(sourceUrl.value && app.value && stream.value && natmap.isValidEip(eip.value)))
+const isConnecting = computed(() => starting.value || player.state.value === 'connecting')
+const canStart = computed(() => canWatch.value && Boolean(sourceUrl.value && app.value && stream.value && natmap.isValidEip(eip.value)))
+const loginRoute = computed(() => ({ path: '/login', query: { next: route.fullPath } }))
+const accessTitle = computed(() => ({ checking: '正在确认观看权限', login: '登录后，赴这场邀请', denied: '暂时无法进入这个房间', error: '暂时无法进入房间' }[accessState.value]))
 const statusTone = computed(() => player.state.value === 'error' ? 'danger' : isLive.value ? 'success' : isConnecting.value ? 'warning' : 'neutral')
 const codecLabel = computed(() => ({ h264: 'H.264', hevc: 'HEVC / H.265' }[codec.value] || '自动协商'))
 const viewerCount = computed(() => onlineUsers.value.length)
@@ -173,6 +180,27 @@ watch(isLive, (live) => {
 watch(() => voice.active.value, (active) => {
   if (!active) voiceDetailsOpen.value = false
 })
+watch(canWatch, (allowed) => {
+  if (!allowed) stopRoomActivity()
+}, { flush: 'sync' })
+watch(accessVersion, (version, previousVersion) => {
+  if (version === null || previousVersion === null || version === previousVersion) return
+  const wasActive = voice.active.value
+  voice.disconnect()
+  voiceDetailsOpen.value = false
+  if (wasActive) showToast('房间邀请已更新，请重新加入语音房')
+}, { flush: 'sync' })
+watch(video, (element) => player.attachVideo(element))
+watch(() => [route.query.app, route.query.stream], async () => {
+  const nextApp = routeSegment(route.query.app, 'live')
+  const nextStream = routeSegment(route.query.stream, 'livestream')
+  if (nextApp === app.value && nextStream === stream.value) return
+  stopRoomActivity()
+  app.value = nextApp
+  stream.value = nextStream
+  sourceUrl.value = buildSourceUrl({ rawUrl: sourceUrl.value, protocol: protocol.value, host: host.value, app: nextApp, stream: nextStream, eip: eip.value, codec: codec.value })
+  await loadCurrentRoom()
+})
 watch(
   () => [sourceDraft.protocol, sourceDraft.host, sourceDraft.app, sourceDraft.stream, sourceDraft.eip, sourceDraft.codec],
   syncDraftRawUrl,
@@ -184,12 +212,17 @@ onMounted(async () => {
   window.addEventListener('popstate', closeImagePreviewFromHistory)
   document.addEventListener('fullscreenchange', updateFullscreenState)
   document.addEventListener('keydown', handleDocumentKeydown)
-  await Promise.allSettled([switchPlaybackLine(false), room.loadRoom(app.value, stream.value)])
   voice.attachAudioContainer(voiceAudioContainer.value)
+  accessTimer = window.setInterval(refreshAccess, 10000)
+  window.addEventListener('focus', refreshAccess)
+  await Promise.allSettled([switchPlaybackLine(false), loadCurrentRoom()])
   await scrollMessagesToBottom()
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  window.clearInterval(accessTimer)
+  window.removeEventListener('focus', refreshAccess)
   window.clearTimeout(toastTimer)
   window.clearTimeout(stageControlsIdleTimer)
   window.removeEventListener('popstate', closeImagePreviewFromHistory)
@@ -199,9 +232,48 @@ onBeforeUnmount(() => {
   imagePreviewHistoryActive = false
   imageLightbox.destroy()
   clearImageDraft()
-  room.disconnectPresence()
-  voice.disconnect()
+  stopRoomActivity()
 })
+
+function stopRoomActivity() {
+  roomSession += 1
+  playbackGeneration += 1
+  starting.value = false
+  player.stop()
+  voice.disconnect()
+  room.disconnectPresence()
+  voiceDetailsOpen.value = false
+  audienceOpen.value = false
+  profileModalOpen.value = false
+  clearChatModalOpen.value = false
+  chatText.value = ''
+  clearImageDraft()
+  imageLightbox.pswp?.close()
+  setWebFullscreen(false)
+  if (document.fullscreenElement === videoStage.value) document.exitFullscreen().catch(() => {})
+}
+
+async function loadCurrentRoom() {
+  try {
+    await room.loadRoom(app.value, stream.value)
+  } catch (error) {
+    if (!disposed) actionError.value = error?.message || String(error)
+  }
+}
+
+async function refreshAccess() {
+  if (disposed || accessRefreshing.value) return
+  accessRefreshing.value = true
+  const wasAllowed = canWatch.value
+  const targetApp = app.value
+  const targetStream = stream.value
+  try {
+    const allowed = await room.checkAccess(targetApp, targetStream)
+    if (allowed && !disposed && targetApp === app.value && targetStream === stream.value && (!wasAllowed || room.roomError.value)) await loadCurrentRoom()
+  } finally {
+    accessRefreshing.value = false
+  }
+}
 
 async function toggleVoiceRoom() {
   actionError.value = ''
@@ -210,7 +282,9 @@ async function toggleVoiceRoom() {
     voiceDetailsOpen.value = false
     return
   }
+  const session = roomSession
   try {
+    if (!await room.checkAccess(app.value, stream.value) || disposed || session !== roomSession) return
     await voice.connect({
       app: app.value,
       stream: stream.value,
@@ -218,6 +292,7 @@ async function toggleVoiceRoom() {
       name: viewerProfile.name,
     })
   } catch (error) {
+    if (disposed || session !== roomSession) return
     actionError.value = error?.message || String(error)
   }
 }
@@ -228,6 +303,7 @@ function toggleVoiceDetails() {
 
 async function toggleVoiceMicrophone() {
   actionError.value = ''
+  if (!await room.checkAccess(app.value, stream.value) || disposed) return
   await voice.toggleMicrophone()
   if (voice.error.value) actionError.value = voice.error.value
 }
@@ -322,9 +398,14 @@ function displayDanmuText(message) {
 }
 
 async function start() {
+  if (isConnecting.value || disposed) return
+  const generation = ++playbackGeneration
+  starting.value = true
   actionError.value = ''
   try {
-    if (!eip.value) await refreshCurrentMapping(false)
+    if (!await room.checkAccess(app.value, stream.value) || disposed || generation !== playbackGeneration) return
+    if (playbackLine.value !== 'custom') eip.value = (await resolveEndpointForLine(playbackLine.value)).eip
+    if (disposed || generation !== playbackGeneration) return
     if (!natmap.isValidEip(eip.value)) throw new Error('需要有效的 IP 或域名 eip 才能开始播放')
     sourceUrl.value = buildSourceUrl({
       rawUrl: sourceUrl.value,
@@ -338,11 +419,17 @@ async function start() {
     if (!sourceUrl.value) throw new Error('拉流地址格式无效')
     await player.start(sourceUrl.value)
   } catch (error) {
+    if (disposed || generation !== playbackGeneration) return
     actionError.value = error?.message || String(error)
+    if (error.status === 401 || error.status === 403) await refreshAccess()
+  } finally {
+    if (generation === playbackGeneration) starting.value = false
   }
 }
 
 function stop() {
+  playbackGeneration += 1
+  starting.value = false
   actionError.value = ''
   player.stop()
 }
@@ -421,26 +508,16 @@ async function handleDraftHostChange() {
 async function applySourceHostPreset() {
   const preset = sourceHostPreset.value
   if (preset === 'custom') return
-  if (preset === 'current') {
-    sourceDraft.protocol = window.location.protocol
-    sourceDraft.host = window.location.host
-    await refreshDraftMapping()
-  } else {
-    sourceDraft.protocol = 'https:'
-    sourceDraft.host = preset
-    await syncDraftEndpointForHost()
-  }
+  sourceDraft.protocol = window.location.protocol
+  sourceDraft.host = window.location.host
+  await refreshDraftMapping()
 }
 
 function sourceHostPresetFor(value, endpoint = '') {
-  const hostValue = value?.trim().toLowerCase()
-  const hostname = sourceHostname(value)
-  if (endpoint === IPV6_EIP) return IPV6_SOURCE_HOST
-  if (hostname === IPV4_SOURCE_HOST && endpoint !== SRS_EIP) return IPV4_SOURCE_HOST
-  if (!hostValue || hostValue === window.location.host.toLowerCase()) return 'current'
-  if (hostname === IPV4_SOURCE_HOST) return IPV4_SOURCE_HOST
-  if (hostname === IPV6_SOURCE_HOST) return IPV6_SOURCE_HOST
-  return 'custom'
+  if (!isCurrentSiteHost(value)) return 'custom'
+  if (IPV6_EIP && endpoint === IPV6_EIP) return 'ipv6'
+  if (endpoint && endpoint !== natmap.mapping.value?.eip) return 'custom'
+  return 'current'
 }
 
 async function switchPlaybackLine(showFeedback = true) {
@@ -448,19 +525,11 @@ async function switchPlaybackLine(showFeedback = true) {
   try {
     const line = playbackLine.value
     const mapping = await resolveEndpointForLine(line)
-    if (line === 'line1') {
-      protocol.value = 'https:'
-      host.value = IPV4_SOURCE_HOST
-    } else if (line === 'line2') {
-      protocol.value = 'https:'
-      host.value = IPV4_SOURCE_HOST
-    } else {
-      protocol.value = window.location.protocol
-      host.value = window.location.host
-    }
+    protocol.value = window.location.protocol
+    host.value = ''
     eip.value = mapping.eip
     sourceUrl.value = buildSourceUrl({
-      rawUrl: sourceUrl.value,
+      rawUrl: '/rtc/v1/whep/',
       protocol: protocol.value,
       host: host.value,
       app: app.value,
@@ -468,7 +537,7 @@ async function switchPlaybackLine(showFeedback = true) {
       eip: eip.value,
       codec: codec.value,
     })
-    if (showFeedback) showToast(line === 'line1' ? '已切换线路 1：IPv4 NATMap' : line === 'line2' ? '已切换线路 2：IPv6 直连' : '已切换线路 3：SRS 直连')
+    if (showFeedback) showToast(line === 'line2' ? '已切换 IPv6 备用线路' : '已切换默认线路')
     if (player.active.value) await start()
   } catch (error) {
     actionError.value = error?.message || String(error)
@@ -476,42 +545,26 @@ async function switchPlaybackLine(showFeedback = true) {
 }
 
 async function resolveEndpointForLine(line) {
-  if (line === 'line1') return { ...(await natmap.refresh()), source: 'ipv4' }
-  if (line === 'line2') return { ip: IPV6_SOURCE_HOST, port: IPV6_RTC_PORT, eip: IPV6_EIP, protocol: 'UDP', direct: true, source: 'ipv6' }
-  return { ip: IPV4_SOURCE_HOST, port: SRS_RTC_PORT, eip: SRS_EIP, protocol: 'UDP', direct: true, source: 'current' }
+  if (line === 'line2') {
+    if (!IPV6_EIP) throw new Error('IPv6 备用线路未配置')
+    return { eip: IPV6_EIP, source: 'ipv6' }
+  }
+  return { ...(await natmap.refresh()), source: 'current' }
 }
 
-async function resolveEndpointForSourcePreset(preset, sourceHost) {
-  if (preset === IPV4_SOURCE_HOST) return { ...(await natmap.refresh()), source: 'ipv4' }
-  if (preset === IPV6_SOURCE_HOST) {
-    return { ip: IPV6_SOURCE_HOST, port: IPV6_RTC_PORT, eip: IPV6_EIP, protocol: 'UDP', direct: true, source: 'ipv6' }
-  }
-  if (preset === 'current') {
-    return { ip: IPV4_SOURCE_HOST, port: SRS_RTC_PORT, eip: SRS_EIP, protocol: 'UDP', direct: true, source: 'current' }
-  }
-  return resolveEndpointForHost(sourceHost)
+async function resolveEndpointForSourcePreset(preset) {
+  if (preset === 'custom') return { eip: sourceDraft.eip, source: 'custom' }
+  return resolveEndpointForLine(preset === 'ipv6' ? 'line2' : 'line1')
 }
 
 function playbackLineFor(config) {
-  const hostname = sourceHostname(config.host)
-  if (config.eip === IPV6_EIP) return 'line2'
-  if (isCurrentSiteHost(config.host) && config.eip === SRS_EIP) return 'line3'
-  if (hostname === IPV4_SOURCE_HOST) return 'line1'
-  return 'custom'
-}
-
-async function resolveEndpointForHost(sourceHost) {
-  if (isCurrentSiteHost(sourceHost)) {
-    return { ip: IPV4_SOURCE_HOST, port: SRS_RTC_PORT, eip: SRS_EIP, protocol: 'UDP', direct: true, source: 'current' }
-  }
-  if (sourceHostname(sourceHost) === IPV6_SOURCE_HOST) {
-    return { ip: IPV6_SOURCE_HOST, port: IPV6_RTC_PORT, eip: IPV6_EIP, protocol: 'UDP', direct: true, source: 'ipv6' }
-  }
-  return { ...(await natmap.refresh()), source: 'ipv4' }
+  if (!isCurrentSiteHost(config.host)) return 'custom'
+  if (IPV6_EIP && config.eip === IPV6_EIP) return 'line2'
+  return config.eip === natmap.mapping.value?.eip ? 'line1' : 'custom'
 }
 
 function isKnownSourceHost(value) {
-  return isCurrentSiteHost(value) || sourceHostname(value) === IPV4_SOURCE_HOST || sourceHostname(value) === IPV6_SOURCE_HOST
+  return isCurrentSiteHost(value)
 }
 
 function isCurrentSiteHost(value) {
@@ -520,17 +573,8 @@ function isCurrentSiteHost(value) {
 }
 
 function mappingToast(mapping) {
-  if (mapping.source === 'current') return '已切换当前站点 SRS 端点'
   if (mapping.source === 'ipv6') return '已切换 IPv6 直连端点'
-  return '已填入 IPv4 NATMap 端点'
-}
-
-function sourceHostname(value) {
-  try {
-    return new URL(`https://${value?.trim() || window.location.host}`).hostname.toLowerCase()
-  } catch {
-    return ''
-  }
+  return '已填入媒体端点'
 }
 
 async function saveSourceSettings() {
@@ -545,6 +589,8 @@ async function saveSourceSettings() {
     const nextUrl = buildSourceUrl(sourceDraft)
     if (!nextUrl) throw new Error('域名、IP 或端口格式无效')
 
+    const wasPlaying = player.active.value
+    stopRoomActivity()
     app.value = sourceDraft.app.trim()
     stream.value = sourceDraft.stream.trim()
     eip.value = sourceDraft.eip.trim()
@@ -553,11 +599,12 @@ async function saveSourceSettings() {
     host.value = sourceDraft.host.trim()
     sourceUrl.value = nextUrl
     playbackLine.value = playbackLineFor({ host: host.value, eip: eip.value })
-    await room.loadRoom(app.value, stream.value)
     await router.replace({ query: { ...route.query, app: app.value, stream: stream.value } })
     sourceDrawerOpen.value = false
+    await loadCurrentRoom()
+    if (!canWatch.value) return
     showToast('播放地址已保存')
-    if (player.active.value) await start()
+    if (wasPlaying) await start()
   } catch (error) {
     actionError.value = error?.message || String(error)
   }
@@ -656,7 +703,7 @@ async function saveProfile() {
 }
 
 async function submitChat() {
-  if (imageUploading.value) return
+  if (!canWatch.value || imageUploading.value) return
   if (imageDraft.value) {
     imageUploading.value = true
     try {
@@ -789,16 +836,18 @@ function showToast(text) {
 
     <div class="girl-watch-shell">
       <header class="girl-topbar">
-        <div class="girl-brand" aria-label="CraftWyrd Live 樱花放映室">
+        <div class="girl-brand" :aria-label="config.siteName">
           <span class="girl-brand-mark"><Heart :size="20" fill="currentColor" /></span>
           <div>
-            <strong>CraftWyrd Live</strong>
+            <strong>{{ config.siteName }}</strong>
             <span>樱花放映室 ✿</span>
           </div>
         </div>
 
         <div class="girl-topbar-actions">
-          <button ref="audienceButton" class="girl-viewer-count" type="button" title="查看在线用户" aria-controls="audience-sheet" :aria-expanded="audienceOpen" @click="openAudience">
+          <RouterLink class="girl-source-button" style="text-decoration: none" to="/">直播大厅</RouterLink>
+          <RouterLink class="girl-source-button" style="text-decoration: none" to="/publish">我要开播</RouterLink>
+          <button v-if="canWatch" ref="audienceButton" class="girl-viewer-count" type="button" title="查看在线用户" aria-controls="audience-sheet" :aria-expanded="audienceOpen" @click="openAudience">
             <span class="girl-live-dot" />
             <span><strong>{{ viewerCount }}</strong><span class="girl-viewer-label"> 人正在看</span></span>
             <ChevronDown :size="13" />
@@ -807,7 +856,7 @@ function showToast(text) {
             <SlidersHorizontal :size="16" />
             <span>播放源</span>
           </button>
-          <button ref="profileButton" class="girl-profile-button" type="button" title="编辑用户名" @click="openProfileModal">
+          <button v-if="canWatch" ref="profileButton" class="girl-profile-button" type="button" title="编辑用户名" @click="openProfileModal">
             <span class="girl-avatar girl-profile-avatar" :class="avatarClass(viewerProfile.color)">{{ viewerProfile.name.slice(0, 1) }}</span>
             <span class="girl-profile-name">{{ viewerProfile.name }}</span>
             <ChevronDown :size="14" />
@@ -815,34 +864,49 @@ function showToast(text) {
         </div>
       </header>
 
-      <header class="girl-stream-head">
+      <section v-if="!canWatch" class="girl-access-card" aria-labelledby="watch-access-title" :aria-busy="accessState === 'checking' || accessRefreshing">
+        <span class="girl-access-icon" aria-hidden="true"><LoaderCircle v-if="accessState === 'checking'" class="spinning" :size="28" /><LockKeyhole v-else :size="28" /></span>
+        <div role="status" aria-live="polite">
+          <h1 id="watch-access-title">{{ accessTitle }}</h1>
+          <p>{{ accessState === 'checking' ? '请稍候，正在为你确认房间的入场资格。' : accessError }}</p>
+        </div>
+        <p v-if="accessState === 'login'" class="girl-access-hint">请登录主播邀请的注册账号。登录后会自动回到这里。</p>
+        <p v-else-if="accessState === 'denied'" class="girl-access-hint">如果你已收到邀请，请联系主播确认账号与邀请状态。</p>
+        <div v-if="accessState !== 'checking'" class="girl-access-actions">
+          <RouterLink v-if="accessState === 'login'" class="girl-access-primary" :to="loginRoute">登录 / 注册</RouterLink>
+          <button type="button" :disabled="accessRefreshing" @click="refreshAccess"><RefreshCw :size="16" :class="{ spinning: accessRefreshing }" />{{ accessRefreshing ? '正在检查…' : '重新检查' }}</button>
+          <RouterLink to="/">返回直播大厅</RouterLink>
+        </div>
+      </section>
+
+      <header v-if="canWatch" class="girl-stream-head">
         <span class="girl-live-tag"><span /> LIVE</span>
         <div class="girl-stream-copy">
           <h1>{{ roomMeta.title }}</h1>
           <p>{{ roomMeta.description }} ♡</p>
         </div>
         <div class="girl-stream-meta">
+          <span v-if="roomVisibility === 'private'" class="girl-room-private"><LockKeyhole :size="13" aria-hidden="true" />私密房间 · 已获邀请</span>
           <span>主播 <strong>{{ roomMeta.host.name }}</strong></span>
           <i />
           <span>{{ app }}/{{ stream }}</span>
           <i />
           <span>{{ codecLabel }}</span>
           <i />
-          <span>延迟约 <strong>{{ player.stats.rtt === '-' ? '等待统计' : player.stats.rtt }}</strong></span>
+          <span>网络 RTT <strong>{{ player.stats.rtt === '-' ? '等待统计' : player.stats.rtt }}</strong></span>
         </div>
       </header>
 
-      <div class="girl-watch-grid">
+      <div v-if="canWatch" class="girl-watch-grid">
         <section class="girl-stage-panel" aria-label="直播播放器">
           <div class="girl-stage-toolbar">
             <span class="girl-status-led" :data-tone="statusTone" />
             <span class="girl-status-message">{{ player.message.value }}</span>
             <label class="girl-line-picker">
               <span>线路选择</span>
-              <select v-model="playbackLine" aria-label="线路选择" @change="switchPlaybackLine">
-                <option value="line1">线路 1</option>
-                <option value="line2">线路 2</option>
-                <option value="line3">线路 3</option>
+              <select v-model="playbackLine" aria-label="线路选择" :disabled="isConnecting" @change="switchPlaybackLine">
+                <option value="line1">默认线路</option>
+                <option v-if="IPV6_EIP" value="line2">IPv6 备用</option>
                 <option v-if="playbackLine === 'custom'" value="custom" disabled>自定义</option>
               </select>
             </label>
@@ -931,6 +995,7 @@ function showToast(text) {
             <div><span>RTT</span><strong>{{ player.stats.rtt }}</strong></div>
           </div>
 
+          <ConnectionDetails :connection="player.connection" :endpoint="eip" :signaling-url="sourceUrl" :active="player.active.value" />
           <div v-if="player.active.value" class="girl-stage-actions">
             <button type="button" @click="start"><RefreshCw :size="15" />重新连接</button>
             <button type="button" @click="stop"><CircleStop :size="15" />停止播放</button>
@@ -1087,7 +1152,7 @@ function showToast(text) {
 
           <div class="girl-origin-grid">
             <label class="girl-field"><span>协议</span><select v-model="sourceDraft.protocol" name="source-protocol"><option value="https:">HTTPS</option><option value="http:">HTTP</option></select></label>
-            <label class="girl-field"><span>域名 / IP 与端口</span><div class="girl-host-combo"><input v-model.trim="sourceDraft.host" name="source-host" inputmode="url" placeholder="留空使用当前站点…" autocomplete="off" spellcheck="false" @change="handleDraftHostChange"><select v-model="sourceHostPreset" name="source-host-preset" aria-label="选择线路域名" @change="applySourceHostPreset"><option value="current">当前站点</option><option :value="IPV4_SOURCE_HOST">IPv4 打洞</option><option :value="IPV6_SOURCE_HOST">IPv6 直连</option></select></div></label>
+            <label class="girl-field"><span>域名 / IP 与端口</span><div class="girl-host-combo"><input v-model.trim="sourceDraft.host" name="source-host" inputmode="url" placeholder="留空使用当前站点…" autocomplete="off" spellcheck="false" @change="handleDraftHostChange"><select v-model="sourceHostPreset" name="source-host-preset" aria-label="选择媒体线路" @change="applySourceHostPreset"><option value="current">默认线路</option><option v-if="IPV6_EIP" value="ipv6">IPv6 备用</option><option value="custom">自定义</option></select></div></label>
           </div>
 
           <div class="girl-field-grid">
@@ -1098,7 +1163,7 @@ function showToast(text) {
           <label class="girl-field">
             <span>媒体 eip <small>随所选线路联动</small></span>
             <div class="girl-input-action">
-              <input v-model.trim="sourceDraft.eip" name="source-eip" inputmode="url" placeholder="例如 175.155.112.28:29575…" autocomplete="off" spellcheck="false">
+              <input v-model.trim="sourceDraft.eip" name="source-eip" inputmode="url" placeholder="例如 media.example.com:8003" autocomplete="off" spellcheck="false">
               <button type="button" title="刷新所选线路的媒体端点" aria-label="刷新所选线路的媒体端点" :disabled="natmap.loading.value" @click="refreshDraftMapping">
                 <RefreshCw :size="16" :class="{ spinning: natmap.loading.value }" />
               </button>

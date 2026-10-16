@@ -10,23 +10,14 @@ const multer = require('multer');
 const { AccessToken, RoomServiceClient } = require('livekit-server-sdk');
 const { createProxyMiddleware } = require('http-proxy-middleware');
 const { WebSocket, WebSocketServer } = require('ws');
+const { readConfig, parsePort } = require('./config');
+const { installAuth } = require('./auth');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
-const HOST = process.env.HOST || '0.0.0.0';
-const PORT = parsePort(process.env.PORT || '21080', 'PORT');
-const SRS_NATMAP_STATE_FILE = process.env.SRS_NATMAP_STATE_FILE || process.env.NATMAP_STATE_FILE || path.join(ROOT_DIR, '.data', 'srs-natmap.json');
-const LIVEKIT_NATMAP_STATE_FILE = process.env.LIVEKIT_NATMAP_STATE_FILE || path.join(ROOT_DIR, '.data', 'livekit-natmap.json');
-const VOICE_MODERATION_STATE_FILE = process.env.VOICE_MODERATION_STATE_FILE || path.join(ROOT_DIR, '.data', 'voice-moderation.json');
-const ROOMS_STATE_FILE = process.env.ROOMS_STATE_FILE || path.join(ROOT_DIR, '.data', 'rooms.json');
-const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(ROOT_DIR, '.data', 'uploads');
-const SRS_API_ORIGIN = process.env.SRS_API_ORIGIN || 'http://127.0.0.1:1985';
-const SRS_HTTP_ORIGIN = process.env.SRS_HTTP_ORIGIN || 'http://127.0.0.1:8080';
-const LIVEKIT_PUBLIC_URL = String(process.env.LIVEKIT_PUBLIC_URL || '').trim();
-const LIVEKIT_API_URL = String(process.env.LIVEKIT_API_URL || '').trim();
-const LIVEKIT_API_KEY = String(process.env.LIVEKIT_API_KEY || '').trim();
-const LIVEKIT_API_SECRET = String(process.env.LIVEKIT_API_SECRET || '').trim();
-const VOICE_MODERATOR_TOKEN = String(process.env.VOICE_MODERATOR_TOKEN || '').trim();
+const envResult = require('dotenv').config({ path: path.join(ROOT_DIR, '.env') });
+if (envResult.error && envResult.error.code !== 'ENOENT') throw envResult.error;
+const { HOST, PORT } = readConfig();
 const CHAT_TEXT_MAX_LENGTH = 50;
 const uploadImage = multer({
   storage: multer.memoryStorage(),
@@ -67,6 +58,7 @@ class NatMapStore {
 class RoomStore {
   constructor(stateFile) {
     this.stateFile = stateFile;
+    this.queue = Promise.resolve();
   }
 
   async readAll() {
@@ -93,13 +85,17 @@ class RoomStore {
   }
 
   async write(room) {
-    const state = await this.readAll();
-    state.rooms[room.id] = room;
-    const directory = path.dirname(this.stateFile);
-    const temporary = `${this.stateFile}.${process.pid}.${Date.now()}.tmp`;
-    await fs.promises.mkdir(directory, { recursive: true });
-    await fs.promises.writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-    await fs.promises.rename(temporary, this.stateFile);
+    const task = this.queue.then(async () => {
+      const state = await this.readAll();
+      state.rooms[room.id] = room;
+      const directory = path.dirname(this.stateFile);
+      const temporary = `${this.stateFile}.${randomUUID()}.tmp`;
+      await fs.promises.mkdir(directory, { recursive: true });
+      await fs.promises.writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+      await fs.promises.rename(temporary, this.stateFile);
+    });
+    this.queue = task.catch(() => {});
+    return task;
   }
 }
 
@@ -140,14 +136,6 @@ class VoiceModerationStore {
   }
 }
 
-function parsePort(value, name) {
-  const port = Number(value);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`${name} must be an integer between 1 and 65535`);
-  }
-  return port;
-}
-
 function validateMapping(payload) {
   const ip = String(payload.ip || '');
   if (!net.isIPv4(ip)) {
@@ -174,14 +162,13 @@ function roomKey(app, stream) {
 }
 
 function defaultRoom(app, stream) {
-  const isDefaultRoom = app === 'live' && stream === 'livestream';
-  const hostName = isDefaultRoom ? 'CraftWyrd' : '主播';
+  const hostName = '主播';
   return {
     id: roomKey(app, stream),
     app,
     stream,
-    title: isDefaultRoom ? '今晚继续推《双人成行》' : `${stream} 的直播间`,
-    description: isDefaultRoom ? '朋友局 · 随便聊聊，不剧透也不赶进度' : '朋友们正在一起看直播',
+    title: `${stream} 的直播间`,
+    description: '欢迎来到直播间',
     category: '游戏',
     capacity: 8,
     host: {
@@ -249,7 +236,7 @@ function detectImageType(buffer) {
   return null;
 }
 
-function createSrsProxy(target, targetBasePath) {
+function createSrsProxy(target, targetBasePath, apiToken = '') {
   return createProxyMiddleware({
     target,
     changeOrigin: false,
@@ -257,14 +244,25 @@ function createSrsProxy(target, targetBasePath) {
     timeout: 15000,
     pathRewrite: (requestPath) => `${targetBasePath}${requestPath}`,
     on: {
+      proxyReq(proxyRequest) {
+        // Only the RTC proxy receives this secret, after protectRtc validates the request.
+        if (apiToken) proxyRequest.setHeader('Authorization', `Bearer ${apiToken}`);
+      },
       error(error, request) {
-        logError(`Proxy error for ${request.method} ${request.originalUrl}:`, error.message);
+        logError(`Proxy error for ${request.method} ${request.path}:`, error.message);
       },
     },
   });
 }
 
-function createApp() {
+function createApp(config = readConfig()) {
+  const {
+    SITE_NAME, SRS_NATMAP_STATE_FILE, LIVEKIT_NATMAP_STATE_FILE,
+    ROOMS_STATE_FILE, VOICE_MODERATION_STATE_FILE, UPLOAD_DIR,
+    SRS_API_ORIGIN, SRS_HTTP_ORIGIN, SRS_STATIC_MAPPING, SRS_IPV6_EIP,
+    NATMAP_SYNC_TOKEN, LIVEKIT_PUBLIC_URL, LIVEKIT_API_URL,
+    LIVEKIT_API_KEY, LIVEKIT_API_SECRET, VOICE_MODERATOR_TOKEN,
+  } = config;
   const app = express();
   const srsNatMapStore = new NatMapStore(SRS_NATMAP_STATE_FILE);
   const liveKitNatMapStore = new NatMapStore(LIVEKIT_NATMAP_STATE_FILE);
@@ -272,13 +270,14 @@ function createApp() {
   const voiceModerationStore = new VoiceModerationStore(VOICE_MODERATION_STATE_FILE);
 
   app.disable('x-powered-by');
+  app.set('trust proxy', config.TRUST_PROXY || false);
   app.enable('strict routing');
   app.use((request, response, next) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'same-origin');
     response.on('finish', () => {
       if (request.path !== '/healthz') {
-        log(`${request.method} ${request.originalUrl} ${response.statusCode}`);
+        log(`${request.method} ${request.path} ${response.statusCode}`);
       }
     });
     next();
@@ -288,27 +287,65 @@ function createApp() {
     response.json({ status: 'ok' });
   });
 
-  registerNatMapRoutes(app, '/internal/srs-natmap', '/rtc/srs-natmap.json', srsNatMapStore, 'SRS');
+  app.get('/api/config', (request, response) => {
+    response.set('Cache-Control', 'no-store').json({
+      siteName: SITE_NAME,
+      srs: { directEip: SRS_STATIC_MAPPING?.eip || '', ipv6Eip: SRS_IPV6_EIP },
+    });
+  });
+
+  const auth = installAuth(app, config);
+  app.locals.auth = auth;
+  app.use((request, response, next) => { auth.ready.then(() => next(), next); });
+  if (LIVEKIT_API_URL && LIVEKIT_API_KEY && LIVEKIT_API_SECRET) {
+    const voiceRooms = new RoomServiceClient(LIVEKIT_API_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET);
+    auth.onChange(async (id) => {
+      const rooms = await voiceRooms.listRooms();
+      await Promise.all(rooms.filter((room) => !id || room.name === id || room.name.startsWith(`${id}:access:`)).map((room) => voiceRooms.deleteRoom(room.name)));
+    });
+  }
+
+  app.use('/internal', (request, response, next) => {
+    if (NATMAP_SYNC_TOKEN && !matchesToken(request.get('X-NATMap-Token'), NATMAP_SYNC_TOKEN)) {
+      response.status(403).json({ error: 'invalid NATMap token' });
+      return;
+    }
+    next();
+  });
+
+  registerNatMapRoutes(app, '/internal/srs-natmap', '/rtc/srs-natmap.json', srsNatMapStore, 'SRS', SRS_STATIC_MAPPING);
   registerNatMapRoutes(app, '/internal/livekit-natmap', '/rtc/livekit-natmap.json', liveKitNatMapStore, 'LiveKit');
 
-  // Keep existing router scripts and bookmarked diagnostics working while
-  // deployments transition to the explicit SRS names.
-  registerNatMapRoutes(app, '/internal/natmap', '/rtc/natmap.json', srsNatMapStore, 'SRS');
+  // 保留旧路由，兼容已有的路由器脚本和诊断链接。
+  registerNatMapRoutes(app, '/internal/natmap', '/rtc/natmap.json', srsNatMapStore, 'SRS', SRS_STATIC_MAPPING);
 
   app.get('/api/rooms', async (request, response, next) => {
     try {
-      response.set('Cache-Control', 'no-store').json({ rooms: await roomStore.list() });
+      response.set('Cache-Control', 'no-store').json({ rooms: await auth.filterRooms(request, await roomStore.list()) });
     } catch (error) {
       next(error);
     }
+  });
+
+  app.get('/api/directory', async (request, response, next) => {
+    try {
+      const [directory, saved] = await Promise.all([auth.publicDirectory(request), roomStore.list()]);
+      const profiles = new Map(saved.map((room) => [room.id, room]));
+      const rooms = directory.rooms.map((entry) => ({
+        ...(profiles.get(roomKey(entry.app, entry.stream)) || defaultRoom(entry.app, entry.stream)), ...entry,
+      })).sort((left, right) => Number(right.live === true) - Number(left.live === true)
+        || (right.viewers || 0) - (left.viewers || 0) || left.title.localeCompare(right.title, 'zh-CN'));
+      response.set('Cache-Control', 'no-store').json({ ...directory, rooms });
+    } catch (error) { next(error); }
   });
 
   app.get('/api/rooms/:app/:stream', async (request, response, next) => {
     try {
       const appName = validateRoomSegment(request.params.app, 'app');
       const streamName = validateRoomSegment(request.params.stream, 'stream');
+      const access = await auth.watchContext(request, appName, streamName);
       const room = await roomStore.read(appName, streamName);
-      response.set('Cache-Control', 'no-store').json(room || defaultRoom(appName, streamName));
+      response.set('Cache-Control', 'no-store').json({ ...(room || defaultRoom(appName, streamName)), visibility: access.visibility });
     } catch (error) {
       if (/^(app|stream) /.test(error.message)) {
         response.status(400).json({ error: error.message });
@@ -318,10 +355,10 @@ function createApp() {
     }
   });
 
-  app.put('/api/rooms/:app/:stream', express.json({ limit: '8kb' }), async (request, response, next) => {
+  app.put('/api/rooms/:app/:stream', auth.requireRoomEditor, express.json({ limit: '8kb' }), async (request, response, next) => {
     try {
       const room = validateRoom(request.body || {}, request.params.app, request.params.stream);
-      await roomStore.write(room);
+      await auth.writeRoom(request, () => roomStore.write(room));
       response.set('Cache-Control', 'no-store').json(room);
     } catch (error) {
       if (error instanceof SyntaxError) {
@@ -338,17 +375,18 @@ function createApp() {
 
   app.post('/api/voice/token', express.json({ limit: '8kb' }), async (request, response, next) => {
     try {
+      const appName = validateRoomSegment(request.body?.app, 'app');
+      const streamName = validateRoomSegment(request.body?.stream, 'stream');
+      const access = await auth.watchContext(request, appName, streamName);
       if (!LIVEKIT_PUBLIC_URL || !LIVEKIT_API_KEY || !LIVEKIT_API_SECRET) {
         response.status(503).json({ error: 'LiveKit voice service is not configured' });
         return;
       }
-      const appName = validateRoomSegment(request.body?.app, 'app');
-      const streamName = validateRoomSegment(request.body?.stream, 'stream');
       const identity = validateVoiceIdentity(request.body?.identity);
       const name = validateVoiceName(request.body?.name);
-      const roomName = roomKey(appName, streamName);
-      const microphoneBlocked = await voiceModerationStore.isMuted(roomName, identity);
-      const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, { identity, name });
+      const roomName = access.voiceRoomName;
+      const microphoneBlocked = await voiceModerationStore.isMuted(roomKey(appName, streamName), identity);
+      const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, { identity, name, ttl: '30s' });
       token.addGrant({ roomJoin: true, room: roomName, canPublish: !microphoneBlocked, canSubscribe: true });
       response.set('Cache-Control', 'no-store').json({
         url: LIVEKIT_PUBLIC_URL,
@@ -370,7 +408,7 @@ function createApp() {
         response.status(503).json({ error: 'LiveKit moderation service is not configured' });
         return;
       }
-      if (!matchesModeratorToken(request.get('X-Voice-Moderator-Token'))) {
+      if (!matchesToken(request.get('X-Voice-Moderator-Token'), VOICE_MODERATOR_TOKEN)) {
         response.status(403).json({ error: 'invalid moderator token' });
         return;
       }
@@ -380,7 +418,7 @@ function createApp() {
       const muted = request.body?.muted;
       if (typeof muted !== 'boolean') throw new Error('muted must be boolean');
 
-      const roomName = roomKey(appName, streamName);
+      const roomName = await auth.voiceRoomName(appName, streamName);
       const roomService = new RoomServiceClient(LIVEKIT_API_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET);
       const participants = await roomService.listParticipants(roomName);
       const participant = participants.find((entry) => entry.identity === identity);
@@ -394,7 +432,7 @@ function createApp() {
             .map((track) => roomService.mutePublishedTrack(roomName, identity, track.sid, true)));
         }
       }
-      await voiceModerationStore.setMuted(roomName, identity, muted);
+      await voiceModerationStore.setMuted(roomKey(appName, streamName), identity, muted);
       response.set('Cache-Control', 'no-store').json({ identity, muted, active: Boolean(participant) });
     } catch (error) {
       if (/^(app|stream|identity|muted) /.test(error.message)) {
@@ -431,9 +469,17 @@ function createApp() {
     }
   });
 
-  app.use('/rtc/v1', createSrsProxy(SRS_API_ORIGIN, '/rtc/v1'));
-  app.use('/srs/api', createSrsProxy(SRS_API_ORIGIN, '/api'));
-  app.use('/players', createSrsProxy(SRS_HTTP_ORIGIN, '/players'));
+  app.use('/rtc/v1', auth.protectRtc, createSrsProxy(SRS_API_ORIGIN, '/rtc/v1', config.SRS_API_TOKEN));
+  // Management uses narrow server-side endpoints; never expose the entire SRS API.
+  app.use('/srs/api', (request, response) => response.status(403).json({ error: 'SRS 管理接口不对外开放' }));
+  app.use('/players', (request, response, next) => {
+    // Serve the SRS player assets, never alternate media or encoded traversal paths.
+    if (/%(?:2e|2f|5c)|\.\.|\\|\.(?:flv|m3u8|ts|m4s|aac|mp4)(?:[/?]|$)/i.test(request.url)) {
+      response.status(403).json({ error: '请通过本站观看接口播放直播' });
+      return;
+    }
+    next();
+  }, createSrsProxy(SRS_HTTP_ORIGIN, '/players'));
 
   app.use('/uploads', express.static(UPLOAD_DIR, {
     dotfiles: 'deny',
@@ -469,6 +515,10 @@ function createApp() {
       next(error);
       return;
     }
+    if (error.status && error.status >= 400 && error.status < 600) {
+      response.status(error.status).json({ error: error.message });
+      return;
+    }
     if (error.type === 'entity.parse.failed') {
       response.status(400).json({ error: 'invalid JSON body' });
       return;
@@ -486,7 +536,7 @@ function createApp() {
   return app;
 }
 
-function registerNatMapRoutes(app, updatePath, readPath, store, serviceName) {
+function registerNatMapRoutes(app, updatePath, readPath, store, serviceName, staticMapping = null) {
   app.post(updatePath, express.json({ limit: '4kb' }), async (request, response, next) => {
     try {
       const state = validateMapping(request.body || {});
@@ -508,7 +558,7 @@ function registerNatMapRoutes(app, updatePath, readPath, store, serviceName) {
 
   app.get(readPath, async (request, response, next) => {
     try {
-      const state = await store.read();
+      const state = staticMapping || await store.read();
       response.set('Cache-Control', 'no-store');
       if (!state) {
         response.status(503).json({ error: `${serviceName} NATMap mapping is not available` });
@@ -521,24 +571,50 @@ function registerNatMapRoutes(app, updatePath, readPath, store, serviceName) {
   });
 }
 
-function createServer() {
-  const server = http.createServer(createApp());
-  attachPresence(server);
+function createServer(config) {
+  const app = createApp(config);
+  const server = http.createServer(app);
+  server.ready = app.locals.auth.ready;
+  const expiryTimer = setInterval(() => {
+    app.locals.auth.enforceExpiry().catch((error) => logError('Publish authorization enforcement:', error.message));
+  }, 5000);
+  expiryTimer.unref();
+  server.on('close', () => clearInterval(expiryTimer));
+  attachPresence(server, app.locals.auth);
   return server;
 }
 
-function attachPresence(server) {
+function attachPresence(server, auth) {
   const rooms = new Map();
   const webSocketServer = new WebSocketServer({ server, path: '/ws/presence', maxPayload: 4096 });
 
-  webSocketServer.on('connection', (socket, request) => {
+  async function enforcePresence(id) {
+    const checks = [];
+    for (const [roomId, room] of rooms) {
+      if (id && roomId !== id) continue;
+      for (const connection of room.connections.values()) {
+        const [appName, stream] = roomId.split('/');
+        checks.push(auth.watchContext(connection.request, appName, stream).catch(() => connection.socket.close(1008, 'room access revoked')));
+      }
+    }
+    await Promise.all(checks);
+  }
+  const stopListening = auth.onChange(enforcePresence);
+  const accessTimer = setInterval(() => { enforcePresence().catch(() => {}); }, 5000);
+  accessTimer.unref();
+  server.on('close', () => { clearInterval(accessTimer); stopListening(); });
+
+  webSocketServer.on('connection', async (socket, request) => {
     let identity;
     try {
       identity = parsePresenceIdentity(request.url);
+      const [appName, stream] = identity.roomId.split('/');
+      await auth.watchContext(request, appName, stream);
     } catch {
       socket.close(1008, 'invalid presence identity');
       return;
     }
+    if (socket.readyState !== WebSocket.OPEN) return;
 
     const room = rooms.get(identity.roomId) || { connections: new Map(), messages: [] };
     rooms.set(identity.roomId, room);
@@ -547,7 +623,7 @@ function attachPresence(server) {
     ));
     const previous = room.connections.get(identity.connectionId);
     if (previous) previous.socket.close(4000, 'connection replaced');
-    room.connections.set(identity.connectionId, { ...identity, socket });
+    room.connections.set(identity.connectionId, { ...identity, socket, request });
 
     socket.send(JSON.stringify({ type: 'chat_history', roomId: identity.roomId, messages: room.messages }));
     if (identity.role === 'viewer' && !userAlreadyPresent) {
@@ -560,8 +636,11 @@ function attachPresence(server) {
       broadcastChatMessage(identity.roomId, room, joined);
     }
 
-    socket.on('message', (raw) => {
+    socket.on('message', async (raw) => {
       try {
+        const [appName, stream] = identity.roomId.split('/');
+        try { await auth.watchContext(request, appName, stream); }
+        catch { socket.close(1008, 'room access revoked'); return; }
         const message = JSON.parse(raw.toString());
         const sender = room.connections.get(identity.connectionId);
         if (sender?.socket !== socket) return;
@@ -594,7 +673,7 @@ function attachPresence(server) {
         appendChatMessage(room, chatMessage);
         broadcastChatMessage(identity.roomId, room, chatMessage);
       } catch {
-        // Ignore malformed client messages and keep the room connection alive.
+        // 忽略格式错误的客户端消息，保持房间连接。
       }
     });
 
@@ -730,16 +809,17 @@ function validateVoiceName(value) {
   return name;
 }
 
-function matchesModeratorToken(value) {
+function matchesToken(value, token) {
   const provided = Buffer.from(String(value || ''), 'utf8');
-  const expected = Buffer.from(VOICE_MODERATOR_TOKEN, 'utf8');
+  const expected = Buffer.from(token, 'utf8');
   return provided.length === expected.length && timingSafeEqual(provided, expected);
 }
 
 if (require.main === module) {
-  const server = createServer().listen(PORT, HOST, () => {
-    log(`webrtc-live listening on http://${HOST}:${PORT}; SRS NATMap: ${SRS_NATMAP_STATE_FILE}; LiveKit NATMap: ${LIVEKIT_NATMAP_STATE_FILE}`);
-  });
+  const server = createServer();
+  server.ready.then(() => server.listen(PORT, HOST, () => {
+    log(`webrtc-live listening on http://${HOST}:${PORT}; media mode: ${readConfig().SRS_STATIC_MAPPING ? 'static' : 'NATMap'}`);
+  })).catch((error) => { logError(error.message); process.exit(1); });
 
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, () => {

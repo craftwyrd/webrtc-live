@@ -15,13 +15,14 @@ async function refresh() {
     if (!response.ok) throw new Error(`映射接口返回 ${response.status}`)
 
     const value = await response.json()
-    if (!isIPv4(value.ip) || !validPort(value.port)) {
+    const endpoint = value.eip || `${value.ip}:${Number(value.port)}`
+    if (!isValidEip(endpoint)) {
       throw new Error('映射接口返回了无效地址')
     }
     mapping.value = {
       ...value,
       port: Number(value.port),
-      eip: `${value.ip}:${Number(value.port)}`,
+      eip: endpoint,
     }
     return mapping.value
   } catch (reason) {
@@ -72,7 +73,7 @@ function isIPv6(value) {
 }
 
 function isHostname(value) {
-  if (typeof value !== 'string' || value.length > 253 || !value.includes('.')) return false
+  if (typeof value !== 'string' || value.length > 253 || /^[\d.]+$/.test(value)) return false
   return value.split('.').every((label) => (
     label.length > 0
     && label.length <= 63

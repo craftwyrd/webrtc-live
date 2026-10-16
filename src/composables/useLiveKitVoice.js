@@ -15,6 +15,8 @@ export function useLiveKitVoice() {
   let room = null
   let audioContainer = null
   let microphoneProcessor = null
+  let connectionGeneration = 0
+  let tokenController = null
   let lastAudibleRoomVolume = 1
   const attachedTracks = new Map()
   let participantVolumes = {}
@@ -30,6 +32,9 @@ export function useLiveKitVoice() {
 
   async function connect(options) {
     disconnect()
+    const generation = connectionGeneration
+    const controller = new AbortController()
+    tokenController = controller
     state.value = 'connecting'
     message.value = '正在连接语音房'
     error.value = ''
@@ -37,6 +42,7 @@ export function useLiveKitVoice() {
     try {
       const response = await fetch('/api/voice/token', {
         method: 'POST',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({
           app: options.app,
@@ -46,17 +52,21 @@ export function useLiveKitVoice() {
         }),
       })
       const payload = await response.json().catch(() => ({}))
+      if (generation !== connectionGeneration) return
       if (!response.ok) throw new Error(payload.error || `语音服务返回 ${response.status}`)
       if (!payload.url || !payload.token) throw new Error('LiveKit 地址或 Token 未配置')
 
       room = new Room({ adaptiveStream: false, dynacast: false })
-      bindRoomEvents(room)
-      await room.connect(payload.url, payload.token, { autoSubscribe: true })
+      const currentRoom = room
+      bindRoomEvents(currentRoom)
+      await currentRoom.connect(payload.url, payload.token, { autoSubscribe: true })
+      if (generation !== connectionGeneration) { currentRoom.disconnect(); return }
       state.value = 'connected'
       syncLocalMicrophonePermission()
       if (!microphoneBlocked.value) message.value = '已连接语音房，麦克风默认关闭'
       refreshParticipants()
     } catch (connectError) {
+      if (generation !== connectionGeneration) return
       state.value = 'error'
       message.value = connectError.message || String(connectError)
       error.value = message.value
@@ -260,6 +270,9 @@ export function useLiveKitVoice() {
   }
 
   function disconnect(resetState = true) {
+    connectionGeneration += 1
+    tokenController?.abort()
+    tokenController = null
     for (const { track, elements } of attachedTracks.values()) {
       track.detach()
       elements.forEach((element) => element.remove())
@@ -267,7 +280,10 @@ export function useLiveKitVoice() {
     attachedTracks.clear()
     microphoneProcessor?.destroy().catch(() => {})
     microphoneProcessor = null
-    if (room) room.disconnect()
+    if (room) {
+      room.removeAllListeners()
+      room.disconnect()
+    }
     room = null
     microphoneEnabled.value = false
     microphoneBlocked.value = false

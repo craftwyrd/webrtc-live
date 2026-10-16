@@ -36,6 +36,7 @@
 }
 
 .girl-watch-page button:focus-visible,
+.girl-watch-page a:focus-visible,
 .girl-watch-page input:focus-visible,
 .girl-watch-page textarea:focus-visible,
 .girl-watch-page select:focus-visible,
@@ -48,6 +49,28 @@
   cursor: not-allowed;
   opacity: 0.55;
 }
+
+.girl-access-card {
+  max-width: 620px;
+  margin: clamp(36px, 10vh, 100px) auto;
+  padding: clamp(24px, 5vw, 48px);
+  border: 1px solid var(--girl-line);
+  border-radius: 24px;
+  background: var(--girl-surface);
+  box-shadow: var(--girl-shadow-soft);
+  text-align: center;
+}
+
+.girl-access-icon { display: inline-flex; align-items: center; justify-content: center; width: 68px; height: 68px; margin-bottom: 16px; border-radius: 50%; background: var(--girl-primary-soft); color: var(--girl-ink); }
+.girl-access-card h1 { margin: 0 0 14px; font-size: clamp(22px, 4vw, 28px); line-height: 1.4; }
+.girl-access-card p { margin: 0; color: var(--girl-ink); font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
+.girl-access-card .girl-access-hint { margin-top: 12px; }
+.girl-access-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+.girl-access-actions a, .girl-access-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 10px 16px; border: 1px solid var(--girl-line-strong); border-radius: 12px; background: var(--girl-surface); color: var(--girl-ink); font-size: 14px; text-decoration: none; cursor: pointer; }
+.girl-access-actions .girl-access-primary { background: var(--girl-primary-soft); border-color: var(--girl-primary); font-weight: 700; }
+.girl-access-actions a:hover, .girl-access-actions button:hover:not(:disabled) { background: var(--girl-surface-raised); }
+.girl-access-actions a:active, .girl-access-actions button:active:not(:disabled) { background: var(--girl-primary-soft); }
+.girl-room-private { display: inline-flex; align-items: center; gap: 5px; }
 
 .girl-decoration {
   position: fixed;
@@ -123,7 +146,8 @@
 }
 
 .girl-brand-mark { width: 40px; height: 40px; }
-.girl-brand strong { display: block; font-size: 18px; font-weight: 700; }
+.girl-brand > div { min-width: 0; }
+.girl-brand strong { display: block; overflow-wrap: anywhere; font-size: 18px; font-weight: 700; }
 .girl-brand > div > span {
   display: block;
   margin-top: 1px;

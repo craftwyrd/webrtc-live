@@ -3,7 +3,8 @@ import vue from '@vitejs/plugin-vue'
 
 export default defineConfig(({ mode }) => {
   const environment = loadEnv(mode, process.cwd(), '')
-  const backendOrigin = environment.VITE_BACKEND_ORIGIN || 'http://127.0.0.1:21080'
+  const backendOrigin = process.env.VITE_BACKEND_ORIGIN || environment.VITE_BACKEND_ORIGIN
+    || `http://127.0.0.1:${process.env.PORT || environment.PORT || 21080}`
 
   return {
     plugins: [vue()],
@@ -13,7 +14,8 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/healthz': backendOrigin,
         '/internal': backendOrigin,
-        '/api': backendOrigin,
+        // Preserve the browser origin for same-origin session / CSRF validation.
+        '/api': { target: backendOrigin, changeOrigin: false },
         '/uploads': backendOrigin,
         '/ws/presence': { target: backendOrigin, ws: true },
         '/rtc/srs-natmap.json': backendOrigin,
