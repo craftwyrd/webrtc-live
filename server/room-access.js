@@ -3,15 +3,25 @@
 const { randomUUID } = require('node:crypto');
 
 // Account identities come only from the signed-in session, never from viewer display names.
-function installRoomAccess(app, { store, session, requireUser, actor, wrap, json, segment, fail, secret, digest, active, srsRequest, liveStreams }) {
+function installRoomAccess(
+  app,
+  { store, session, requireUser, actor, wrap, json, segment, fail, secret, digest, active, srsRequest, liveStreams },
+) {
   const watchers = new Map();
   const listeners = new Set();
   const roomId = (appName, stream) => `${appName}/${stream}`;
   const policy = (state, id) => state.roomAccess[id] || { visibility: 'public', allowedUserIds: [] };
-  const owner = (state, id) => state.grants.find((grant) => grant.roomId === id)?.userId
-    || state.users.find((user) => id === `live/${user.username}`)?.id || policy(state, id).ownerId;
-  const canView = (state, user, id) => policy(state, id).visibility !== 'private'
-    || Boolean(user && !user.disabled && (user.role === 'admin' || owner(state, id) === user.id || policy(state, id).allowedUserIds.includes(user.id)));
+  const owner = (state, id) =>
+    state.grants.find((grant) => grant.roomId === id)?.userId ||
+    state.users.find((user) => id === `live/${user.username}`)?.id ||
+    policy(state, id).ownerId;
+  const canView = (state, user, id) =>
+    policy(state, id).visibility !== 'private' ||
+    Boolean(
+      user &&
+      !user.disabled &&
+      (user.role === 'admin' || owner(state, id) === user.id || policy(state, id).allowedUserIds.includes(user.id)),
+    );
 
   function sessionUser(state, hash) {
     const entry = hash && state.sessions.find((item) => item.hash === hash && item.expiresAt > Date.now());
@@ -20,7 +30,11 @@ function installRoomAccess(app, { store, session, requireUser, actor, wrap, json
   }
 
   function assertViewer(state, user, id) {
-    if (!canView(state, user, id)) throw fail(user ? 403 : 401, user ? '这是私密直播间，你不在允许观看的用户名单中' : '这是私密直播间，请先登录获邀账号');
+    if (!canView(state, user, id))
+      throw fail(
+        user ? 403 : 401,
+        user ? '这是私密直播间，你不在允许观看的用户名单中' : '这是私密直播间，请先登录获邀账号',
+      );
   }
 
   async function watchContext(request, appName, stream) {
@@ -30,15 +44,22 @@ function installRoomAccess(app, { store, session, requireUser, actor, wrap, json
     const user = sessionUser(state, current?.entry.hash);
     assertViewer(state, user, id);
     const revision = policy(state, id).revision;
-    return { id, visibility: policy(state, id).visibility, accessVersion: revision || 'public', voiceRoomName: revision ? `${id}:access:${revision}` : id,
-      userId: user?.id || null, sessionHash: user ? current.entry.hash : null };
+    return {
+      id,
+      visibility: policy(state, id).visibility,
+      accessVersion: revision || 'public',
+      voiceRoomName: revision ? `${id}:access:${revision}` : id,
+      userId: user?.id || null,
+      sessionHash: user ? current.entry.hash : null,
+    };
   }
 
   async function filterRooms(request, rooms) {
     const current = await session(request);
     const state = await store.read();
     const user = sessionUser(state, current?.entry.hash);
-    return rooms.filter((room) => canView(state, user, room.id || roomId(room.app, room.stream)))
+    return rooms
+      .filter((room) => canView(state, user, room.id || roomId(room.app, room.stream)))
       .map((room) => ({ ...room, visibility: policy(state, room.id || roomId(room.app, room.stream)).visibility }));
   }
 
@@ -51,68 +72,120 @@ function installRoomAccess(app, { store, session, requireUser, actor, wrap, json
 
   function describe(state, id) {
     const entry = policy(state, id);
-    return { visibility: entry.visibility, allowedUsernames: entry.allowedUserIds.map((userId) => state.users.find((user) => user.id === userId)?.username).filter(Boolean) };
+    return {
+      visibility: entry.visibility,
+      allowedUsernames: entry.allowedUserIds
+        .map((userId) => state.users.find((user) => user.id === userId)?.username)
+        .filter(Boolean),
+    };
   }
 
-  app.get('/api/watch/access', wrap(async (request, response) => {
-    const access = await watchContext(request, request.query.app, request.query.stream);
-    response.set('Cache-Control', 'no-store').json({ canWatch: true, visibility: access.visibility, accessVersion: access.accessVersion });
-  }));
+  app.get(
+    '/api/watch/access',
+    wrap(async (request, response) => {
+      const access = await watchContext(request, request.query.app, request.query.stream);
+      response
+        .set('Cache-Control', 'no-store')
+        .json({ canWatch: true, visibility: access.visibility, accessVersion: access.accessVersion });
+    }),
+  );
 
-  app.get('/api/publish/rooms/:app/:stream/access', requireUser, wrap(async (request, response) => {
-    const id = roomId(segment(request.params.app), segment(request.params.stream));
-    const state = await store.read();
-    editable(state, request.account, id);
-    response.json(describe(state, id));
-  }));
+  app.get(
+    '/api/publish/rooms/:app/:stream/access',
+    requireUser,
+    wrap(async (request, response) => {
+      const id = roomId(segment(request.params.app), segment(request.params.stream));
+      const state = await store.read();
+      editable(state, request.account, id);
+      response.json(describe(state, id));
+    }),
+  );
 
-  app.put('/api/publish/rooms/:app/:stream/access', requireUser, json, wrap(async (request, response) => {
-    const id = roomId(segment(request.params.app), segment(request.params.stream));
-    const { visibility, allowedUsernames } = request.body || {};
-    if (!['public', 'private'].includes(visibility) || !Array.isArray(allowedUsernames) || allowedUsernames.length > 200
-      || allowedUsernames.some((name) => typeof name !== 'string' || !/^[a-z0-9_]{3,32}$/.test(name))) throw fail(400, '请选择观看范围，并填写有效的注册用户名（最多 200 个）');
-    const result = await store.change((state) => {
-      editable(state, actor(state, request), id);
-      const users = [...new Set(allowedUsernames)].map((name) => {
-        const user = state.users.find((entry) => entry.username === name && !entry.disabled);
-        if (!user) throw fail(400, `账号 ${name} 不存在或已被停用`);
-        return user.id;
+  app.put(
+    '/api/publish/rooms/:app/:stream/access',
+    requireUser,
+    json,
+    wrap(async (request, response) => {
+      const id = roomId(segment(request.params.app), segment(request.params.stream));
+      const { visibility, allowedUsernames } = request.body || {};
+      if (
+        !['public', 'private'].includes(visibility) ||
+        !Array.isArray(allowedUsernames) ||
+        allowedUsernames.length > 200 ||
+        allowedUsernames.some((name) => typeof name !== 'string' || !/^[a-z0-9_]{3,32}$/.test(name))
+      )
+        throw fail(400, '请选择观看范围，并填写有效的注册用户名（最多 200 个）');
+      const result = await store.change((state) => {
+        editable(state, actor(state, request), id);
+        const users = [...new Set(allowedUsernames)].map((name) => {
+          const user = state.users.find((entry) => entry.username === name && !entry.disabled);
+          if (!user) throw fail(400, `账号 ${name} 不存在或已被停用`);
+          return user.id;
+        });
+        state.roomAccess[id] = {
+          visibility,
+          allowedUserIds: users,
+          ownerId: owner(state, id) || request.account.id,
+          revision: randomUUID(),
+        };
+        state.audit.push({
+          action: 'room_access',
+          roomId: id,
+          actor: request.account.id,
+          visibility,
+          at: new Date().toISOString(),
+        });
+        return describe(state, id);
       });
-      state.roomAccess[id] = { visibility, allowedUserIds: users, ownerId: owner(state, id) || request.account.id, revision: randomUUID() };
-      state.audit.push({ action: 'room_access', roomId: id, actor: request.account.id, visibility, at: new Date().toISOString() });
-      return describe(state, id);
-    });
-    try { await changed(id); }
-    catch { throw fail(502, '观看权限已保存，但现有连接清理失败，请检查 SRS 后重试保存'); }
-    response.json(result);
-  }));
+      try {
+        await changed(id);
+      } catch {
+        throw fail(502, '观看权限已保存，但现有连接清理失败，请检查 SRS 后重试保存');
+      }
+      response.json(result);
+    }),
+  );
 
   async function issuePlayToken(request, appName, stream) {
     const context = await watchContext(request, appName, stream);
     const token = secret();
     await store.change((state) => {
       assertViewer(state, sessionUser(state, context.sessionHash), context.id);
-      state.tickets.push({ hash: digest(token), kind: 'play', roomId: context.id, sessionHash: context.sessionHash, expiresAt: Date.now() + 60000 });
+      state.tickets.push({
+        hash: digest(token),
+        kind: 'play',
+        roomId: context.id,
+        sessionHash: context.sessionHash,
+        expiresAt: Date.now() + 60000,
+      });
     });
     return token;
   }
 
-  app.post('/internal/srs/on-play', json, wrap(async (request, response) => {
-    const body = request.body || {};
-    if (body.action !== 'on_play' || body.vhost !== '__defaultVhost__') throw fail(403, '观看回调无效');
-    const id = roomId(segment(body.app), segment(body.stream));
-    const token = new URLSearchParams(String(body.param || '').replace(/^\?/, '')).get('play_token');
-    const clientId = String(body.client_id || '');
-    if (!token || token.length > 128 || !/^[A-Za-z0-9_-]{1,128}$/.test(clientId)) throw fail(403, '观看凭证无效');
-    await store.change((state) => {
-      const ticket = state.tickets.find((item) => item.kind === 'play' && item.hash === digest(token) && item.expiresAt > Date.now() && item.roomId === id);
-      if (!ticket) throw fail(403, '观看凭证无效或已到期');
-      if (!canView(state, sessionUser(state, ticket.sessionHash), id)) throw fail(403, '观看授权已变更，请重新进入直播间');
-      state.tickets = state.tickets.filter((item) => item !== ticket);
-      watchers.set(clientId, { roomId: id, sessionHash: ticket.sessionHash });
-    });
-    response.json({ code: 0 });
-  }));
+  app.post(
+    '/internal/srs/on-play',
+    json,
+    wrap(async (request, response) => {
+      const body = request.body || {};
+      if (body.action !== 'on_play' || body.vhost !== '__defaultVhost__') throw fail(403, '观看回调无效');
+      const id = roomId(segment(body.app), segment(body.stream));
+      const token = new URLSearchParams(String(body.param || '').replace(/^\?/, '')).get('play_token');
+      const clientId = String(body.client_id || '');
+      if (!token || token.length > 128 || !/^[A-Za-z0-9_-]{1,128}$/.test(clientId)) throw fail(403, '观看凭证无效');
+      await store.change((state) => {
+        const ticket = state.tickets.find(
+          (item) =>
+            item.kind === 'play' && item.hash === digest(token) && item.expiresAt > Date.now() && item.roomId === id,
+        );
+        if (!ticket) throw fail(403, '观看凭证无效或已到期');
+        if (!canView(state, sessionUser(state, ticket.sessionHash), id))
+          throw fail(403, '观看授权已变更，请重新进入直播间');
+        state.tickets = state.tickets.filter((item) => item !== ticket);
+        watchers.set(clientId, { roomId: id, sessionHash: ticket.sessionHash });
+      });
+      response.json({ code: 0 });
+    }),
+  );
 
   async function enforceViewers(onlyRoom) {
     const initial = await store.read();
@@ -129,8 +202,14 @@ function installRoomAccess(app, { store, session, requireUser, actor, wrap, json
     const online = new Set(clients.map((client) => String(client.id)));
     for (const id of watchers.keys()) if (!online.has(id)) watchers.delete(id);
     for (const client of clients) {
-      if (client.publish || /publish/i.test(client.type || '') || streams.some((stream) => stream.publish?.cid === client.id)) continue;
-      const observedId = ids.get(client.stream) || (client.app && client.stream ? roomId(client.app, client.stream) : null);
+      if (
+        client.publish ||
+        /publish/i.test(client.type || '') ||
+        streams.some((stream) => stream.publish?.cid === client.id)
+      )
+        continue;
+      const observedId =
+        ids.get(client.stream) || (client.app && client.stream ? roomId(client.app, client.stream) : null);
       const recorded = watchers.get(String(client.id));
       const watcher = !observedId || recorded?.roomId === observedId ? recorded : null;
       const id = observedId || watcher?.roomId;
@@ -144,7 +223,10 @@ function installRoomAccess(app, { store, session, requireUser, actor, wrap, json
   }
 
   async function changed(id) {
-    const results = await Promise.allSettled([enforceViewers(id), ...Array.from(listeners, (listener) => listener(id))]);
+    const results = await Promise.allSettled([
+      enforceViewers(id),
+      ...Array.from(listeners, (listener) => listener(id)),
+    ]);
     const failed = results.find((result) => result.status === 'rejected');
     if (failed) throw failed.reason;
   }
@@ -155,8 +237,20 @@ function installRoomAccess(app, { store, session, requireUser, actor, wrap, json
     return entry.revision ? `${id}:access:${entry.revision}` : id;
   }
 
-  return { watchContext, filterRooms, issuePlayToken, enforceViewers, changed, canView, policy, voiceRoomName,
-    onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
+  return {
+    watchContext,
+    filterRooms,
+    issuePlayToken,
+    enforceViewers,
+    changed,
+    canView,
+    policy,
+    voiceRoomName,
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
 }
 
 module.exports = { installRoomAccess };

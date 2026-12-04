@@ -1,6 +1,10 @@
 import { computed, onScopeDispose, ref } from 'vue'
 import { Room, RoomEvent, Track } from 'livekit-client'
+import { fetchVoiceToken } from '@/api/media'
 
+/**
+ * LiveKit 语音房：观众连麦、房间音量与单人音量、主播禁麦同步
+ */
 export function useLiveKitVoice() {
   const state = ref('idle')
   const message = ref('语音房未连接')
@@ -40,27 +44,18 @@ export function useLiveKitVoice() {
     error.value = ''
 
     try {
-      const response = await fetch('/api/voice/token', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          app: options.app,
-          stream: options.stream,
-          identity: options.identity,
-          name: options.name,
-        }),
-      })
-      const payload = await response.json().catch(() => ({}))
+      const payload = await fetchVoiceToken(options, controller.signal)
       if (generation !== connectionGeneration) return
-      if (!response.ok) throw new Error(payload.error || `语音服务返回 ${response.status}`)
       if (!payload.url || !payload.token) throw new Error('LiveKit 地址或 Token 未配置')
 
       room = new Room({ adaptiveStream: false, dynacast: false })
       const currentRoom = room
       bindRoomEvents(currentRoom)
       await currentRoom.connect(payload.url, payload.token, { autoSubscribe: true })
-      if (generation !== connectionGeneration) { currentRoom.disconnect(); return }
+      if (generation !== connectionGeneration) {
+        currentRoom.disconnect()
+        return
+      }
       state.value = 'connected'
       syncLocalMicrophonePermission()
       if (!microphoneBlocked.value) message.value = '已连接语音房，麦克风默认关闭'
@@ -122,7 +117,7 @@ export function useLiveKitVoice() {
       element.autoplay = true
       element.playsInline = true
       element.setAttribute('aria-hidden', 'true')
-      element.className = 'girl-voice-audio-element'
+      element.className = 'voice-audio-element'
       audioContainer?.appendChild(element)
     })
     attachedTracks.set(track.sid || track.mediaStreamTrack?.id, { track, elements })
@@ -149,11 +144,16 @@ export function useLiveKitVoice() {
     try {
       const next = !microphoneEnabled.value
       if (next) ensureMicrophoneCaptureAvailable()
-      const publication = await room.localParticipant.setMicrophoneEnabled(next, next ? {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      } : undefined)
+      const publication = await room.localParticipant.setMicrophoneEnabled(
+        next,
+        next
+          ? {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            }
+          : undefined,
+      )
       if (next) await enableMicrophoneGain(publication?.track)
       microphoneEnabled.value = next
       message.value = next ? '麦克风已开启' : '麦克风已关闭'
@@ -263,7 +263,9 @@ export function useLiveKitVoice() {
         name: participant.name || participant.identity,
         isLocal: false,
         speaking: activeSpeakerIds.value.includes(participant.identity),
-        microphoneEnabled: Array.from(participant.audioTrackPublications.values()).some((publication) => !publication.isMuted),
+        microphoneEnabled: Array.from(participant.audioTrackPublications.values()).some(
+          (publication) => !publication.isMuted,
+        ),
         volume: participantVolumes[participant.identity] ?? 1,
       })),
     ]

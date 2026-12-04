@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>预览 · 观看页</title>
+<style>
+body{margin:0;background:#121015;color:#F3ECEF;font-family:"PingFang SC","Microsoft YaHei UI","Noto Sans SC",sans-serif}
+a{color:inherit;text-decoration:none}a:hover{color:#fff}
+.ib{display:grid;place-items:center;width:40px;height:40px;border:0;border-radius:8px;background:transparent;color:#fff;cursor:pointer}
+.ib:hover{background:rgba(255,255,255,.12)}
+.ctrl{position:absolute;left:0;right:0;bottom:0;padding:40px 14px 12px;background:linear-gradient(transparent,rgba(0,0,0,.78));display:flex;align-items:center;gap:6px;flex-wrap:wrap;transition:opacity .25s}
+.stage:not(:hover) .ctrl:not(:focus-within){opacity:0}
+.danmu{position:absolute;left:100%;white-space:nowrap;font-size:18px;font-weight:500;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.85);animation:fly 9s linear forwards;pointer-events:none}
+@keyframes fly{to{transform:translateX(calc(-100vw - 100%))}}
+.tab{min-height:40px;padding:0 14px;border:0;border-bottom:2px solid transparent;background:transparent;color:#A99CA3;font:inherit;font-size:14px;cursor:pointer}
+.tab.on{border-bottom-color:#F06292;color:#F3ECEF;font-weight:700}
+.pill{min-height:34px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:#fff;font:inherit;font-size:13px;cursor:pointer}
+.pill:hover{background:rgba(255,255,255,.12)}
+.menu{position:absolute;bottom:56px;right:90px;min-width:180px;padding:6px;border-radius:10px;background:#231E27;border:1px solid #3A333E;box-shadow:0 12px 30px rgba(0,0,0,.5);display:none}
+.menu button{display:block;width:100%;text-align:left;min-height:38px;padding:0 12px;border:0;border-radius:6px;background:transparent;color:#F3ECEF;font:inherit;font-size:13px;cursor:pointer}
+.menu button:hover{background:#2F2834}
+</style>
+</head>
+<body>
+<header style="border-bottom:1px solid #26212A">
+  <div style="max-width:1400px;margin:0 auto;padding:0 24px;min-height:60px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+    <a href="index.html" style="display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px 0 8px;border-radius:8px;color:#C9BCC2;font-size:14px">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg>直播大厅
+    </a>
+    <span style="width:1px;height:20px;background:#3A333E"></span>
+    <span style="display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:#4A2333;color:#F7A9C3;font-weight:700">澄</span>
+    <div style="min-width:0">
+      <div style="font-size:15px;font-weight:700">周五电影夜：一起看老片</div>
+      <div style="font-size:12px;color:#A99CA3">阿澄 · 常驻直播间</div>
+    </div>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:10px">
+      <button type="button" id="viewersBtn" style="display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border:1px solid #332C36;border-radius:999px;background:#1B171E;color:#F3ECEF;font:inherit;font-size:13px;cursor:pointer">
+        <span style="width:7px;height:7px;border-radius:50%;background:#F06292"></span><strong>23</strong> 人在看
+      </button>
+      <button type="button" aria-label="我的昵称与账号" style="display:flex;align-items:center;gap:8px;min-height:40px;padding:0 12px 0 4px;border:1px solid #332C36;border-radius:999px;background:#1B171E;color:#F3ECEF;font:inherit;font-size:13px;cursor:pointer">
+        <span style="display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#3A3150;color:#CDBDF0;font-weight:700">满</span>小满
+      </button>
+    </div>
+  </div>
+</header>
+
+<div style="max-width:1400px;margin:0 auto;padding:20px 24px 32px;display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start">
+  <section aria-label="直播播放器" style="flex:999 1 640px;min-width:0">
+    <div class="stage" id="stage" style="position:relative;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#000">
+      <div style="position:absolute;inset:0;display:grid;place-items:center;color:#3E3540;font-size:14px">[ 直播画面 ]（鼠标移入显示控制栏）</div>
+      <div id="danmuLayer" style="position:absolute;inset:0;overflow:hidden"></div>
+      <span style="position:absolute;top:14px;left:14px;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:6px;background:#C2366A;color:#fff;font-size:12px;font-weight:700;letter-spacing:.04em"><span style="width:6px;height:6px;border-radius:50%;background:#fff"></span>LIVE</span>
+      <div class="menu" id="lineMenu" role="menu">
+        <button type="button" data-line="默认线路">默认线路</button>
+        <button type="button" data-line="IPv6 备用">IPv6 备用</button>
+      </div>
+      <div class="ctrl">
+        <button type="button" class="ib" aria-label="暂停"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"></rect><rect x="14" y="5" width="4" height="14" rx="1"></rect></svg></button>
+        <button type="button" class="ib" aria-label="静音"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"></path><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"></path></svg></button>
+        <input type="range" aria-label="音量" min="0" max="100" value="70" style="width:90px;accent-color:#F06292">
+        <form id="danmuForm" style="flex:1 1 220px;display:flex;align-items:center;gap:6px;min-height:40px;margin:0 8px;padding:0 6px 0 14px;border-radius:999px;background:rgba(255,255,255,.14)">
+          <input id="danmuInput" type="text" aria-label="发送弹幕" placeholder="发条弹幕…（和右侧聊天框互不影响）" style="flex:1;min-width:0;border:0;outline:0;background:transparent;color:#fff;font:inherit;font-size:13px">
+          <button type="submit" style="min-height:30px;padding:0 12px;border:0;border-radius:999px;background:#C2366A;color:#fff;font:inherit;font-size:12px;cursor:pointer">发送</button>
+        </form>
+        <button type="button" class="pill" id="danmuToggle" aria-pressed="true" style="border:1px solid rgba(255,255,255,.35)">弹 开</button>
+        <button type="button" class="pill" id="lineBtn">默认线路 ▾</button>
+        <button type="button" class="ib" id="webFs" aria-label="网页全屏"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M8 9h8v6H8z"></path></svg></button>
+        <button type="button" class="ib" id="fs" aria-label="全屏"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"></path></svg></button>
+      </div>
+    </div>
+
+    <div style="margin-top:16px;display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
+      <div style="flex:1 1 360px;min-width:0">
+        <h1 style="margin:0;font-size:22px;font-weight:700">周五电影夜：一起看老片</h1>
+        <p style="margin:8px 0 0;font-size:14px;line-height:1.7;color:#B8ABB1">每周五晚上八点，挑一部老电影一起看。聊天区可以随便聊，剧透请用弹幕以外的方式。</p>
+      </div>
+      <div style="flex:0 1 360px;padding:14px 16px;border-radius:12px;background:#1B171E;border:1px solid #2B2530">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span style="width:8px;height:8px;border-radius:50%;background:#5BD49A"></span>
+          <strong style="font-size:14px">连接良好</strong>
+          <span id="lineLabel" style="font-size:12px;color:#A99CA3">默认线路 · H.264</span>
+          <button type="button" id="diagBtn" aria-expanded="false" style="margin-left:auto;min-height:32px;padding:0 10px;border:0;border-radius:6px;background:#2A2430;color:#E3D8DD;font:inherit;font-size:12px;cursor:pointer">连接诊断 ▾</button>
+        </div>
+        <div id="diag" style="display:none">
+          <div style="margin-top:12px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;font-size:12px;color:#A99CA3">
+            <div>码率<div style="margin-top:2px;font-size:14px;color:#F3ECEF">4.8 Mb/s</div></div>
+            <div>画面<div style="margin-top:2px;font-size:14px;color:#F3ECEF">1080p60</div></div>
+            <div>丢包<div style="margin-top:2px;font-size:14px;color:#F3ECEF">0</div></div>
+            <div>RTT<div style="margin-top:2px;font-size:14px;color:#F3ECEF">38 ms</div></div>
+          </div>
+          <div style="margin-top:12px;padding-top:10px;border-top:1px solid #2B2530;display:flex;gap:14px;font-size:12px">
+            <a href="#" style="color:#F7A9C3">重新连接</a>
+            <a href="#" style="color:#F7A9C3">自定义播放源…</a>
+            <span style="color:#8C7F86">（原“播放源”抽屉移到这里）</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <aside aria-label="聊天" style="flex:1 1 340px;min-width:300px;max-width:400px;height:720px;display:flex;flex-direction:column;border-radius:14px;background:#1B171E;border:1px solid #2B2530;overflow:hidden">
+    <div role="tablist" style="display:flex;gap:4px;padding:8px 8px 0;border-bottom:1px solid #2B2530">
+      <button type="button" role="tab" class="tab on" data-tab="chat">聊天</button>
+      <button type="button" role="tab" class="tab" data-tab="people">观众 23</button>
+    </div>
+
+    <div style="margin:10px;padding:10px 12px;border-radius:10px;background:#241F29;display:flex;align-items:center;gap:10px">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F7A9C3" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 14v-2a9 9 0 0 1 18 0v2"></path><rect x="2" y="14" width="5" height="7" rx="2"></rect><rect x="17" y="14" width="5" height="7" rx="2"></rect></svg>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:13px;font-weight:500">语音房</div>
+        <div id="voiceSub" style="font-size:12px;color:#A99CA3">阿澄、Kiri 等 3 人在聊</div>
+      </div>
+      <button type="button" id="micBtn" style="display:none;min-height:34px;padding:0 12px;border:0;border-radius:999px;background:#2F2834;color:#F3ECEF;font:inherit;font-size:13px;cursor:pointer">麦克风 关</button>
+      <button type="button" id="voiceBtn" style="min-height:34px;padding:0 14px;border:0;border-radius:999px;background:#C2366A;color:#fff;font:inherit;font-size:13px;cursor:pointer">加入</button>
+    </div>
+
+    <div id="chatPane" role="log" style="flex:1;overflow:auto;padding:4px 14px 12px;display:flex;flex-direction:column;gap:14px;font-size:14px"></div>
+    <div id="peoplePane" style="display:none;flex:1;overflow:auto;padding:4px 14px"></div>
+
+    <form id="chatForm" style="padding:12px;border-top:1px solid #2B2530;display:flex;gap:8px;align-items:center">
+      <button type="button" aria-label="发送图片" style="flex:none;display:grid;place-items:center;width:40px;height:40px;border:0;border-radius:10px;background:#241F29;color:#C9BCC2;cursor:pointer"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="9" cy="9" r="2"></circle><path d="M21 15l-5-5L5 21"></path></svg></button>
+      <input id="chatInput" type="text" aria-label="聊天消息" placeholder="说点什么…（可粘贴图片）" style="flex:1;min-width:0;min-height:40px;padding:0 12px;border:1px solid #332C36;border-radius:10px;background:#121015;color:#F3ECEF;font:inherit;font-size:14px;outline:0">
+      <button type="submit" style="flex:none;min-height:40px;padding:0 16px;border:0;border-radius:10px;background:#C2366A;color:#fff;font:inherit;font-size:14px;cursor:pointer">发送</button>
+    </form>
+  </aside>
+</div>
+
+<script>
+const people = {
+  '阿澄': { initial: '澄', bg: '#4A2333', fg: '#F7A9C3', host: true },
+  'Kiri': { initial: 'K', bg: '#1F3442', fg: '#9CCBE8' },
+  '七七': { initial: '七', bg: '#3D3220', fg: '#E8CB8F' },
+  '小满': { initial: '满', bg: '#3A3150', fg: '#CDBDF0' },
+}
+const messages = [
+  ['阿澄', '20:02', '今晚放《天堂电影院》，大家坐好～'],
+  ['Kiri', '20:03', '来了来了，这部好久没看了'],
+  ['七七', '20:05', '声音有点小，主播可以调大一点吗'],
+  ['阿澄', '20:05', '调好了，现在呢？'],
+  ['小满', '20:06', '刚好！'],
+]
+const chatPane = document.getElementById('chatPane')
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+function addMessage([name, time, text]) {
+  const p = people[name]
+  chatPane.insertAdjacentHTML('beforeend', `
+    <div style="display:flex;gap:10px">
+      <span style="flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:${p.bg};color:${p.fg};font-size:13px;font-weight:700">${p.initial}</span>
+      <div style="min-width:0">
+        <div style="font-size:12px;color:#A99CA3"><strong style="color:${p.fg}">${name}</strong>${p.host ? ' <span style="padding:1px 6px;border-radius:4px;background:#4A2333;color:#F7A9C3">主播</span>' : ''} · ${time}</div>
+        <p style="margin:3px 0 0;line-height:1.6;color:#EDE4E8;overflow-wrap:anywhere">${esc(text)}</p>
+      </div>
+    </div>`)
+  chatPane.scrollTop = chatPane.scrollHeight
+}
+chatPane.innerHTML = '<div style="text-align:center;font-size:12px;color:#8C7F86">Kiri 进入了房间</div>'
+messages.forEach(addMessage)
+document.getElementById('peoplePane').innerHTML = Object.entries(people).map(([name, p]) => `
+  <div style="display:flex;align-items:center;gap:10px;min-height:48px;border-bottom:1px solid #26212A">
+    <span style="display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:${p.bg};color:${p.fg};font-size:13px;font-weight:700">${p.initial}</span>
+    <span style="flex:1">${name}</span>
+    <span style="font-size:12px;color:#A99CA3">${p.host ? '主播' : name === '小满' ? '我' : '正在观看'}</span>
+  </div>`).join('')
+
+const now = () => new Date().toTimeString().slice(0, 5)
+document.getElementById('chatForm').addEventListener('submit', (e) => {
+  e.preventDefault()
+  const input = document.getElementById('chatInput')
+  if (!input.value.trim()) return
+  addMessage(['小满', now(), input.value.trim()])
+  input.value = ''
+})
+
+let danmuOn = true, lane = 0
+function fly(text) {
+  if (!danmuOn) return
+  const el = document.createElement('div')
+  el.className = 'danmu'
+  el.style.top = `${24 + (lane++ % 5) * 36}px`
+  el.textContent = text
+  document.getElementById('danmuLayer').appendChild(el)
+  el.addEventListener('animationend', () => el.remove())
+}
+document.getElementById('danmuForm').addEventListener('submit', (e) => {
+  e.preventDefault()
+  const input = document.getElementById('danmuInput')
+  if (!input.value.trim()) return
+  fly(input.value.trim())
+  input.value = ''
+})
+const samples = ['这段配乐太好听了', '前排占座', '画质好清楚', '主播晚上好', '哈哈哈哈']
+let si = 0
+setInterval(() => fly(samples[si++ % samples.length]), 2200)
+document.getElementById('danmuToggle').addEventListener('click', (e) => {
+  danmuOn = !danmuOn
+  e.currentTarget.textContent = danmuOn ? '弹 开' : '弹 关'
+  e.currentTarget.setAttribute('aria-pressed', danmuOn)
+  if (!danmuOn) document.getElementById('danmuLayer').innerHTML = ''
+})
+
+const lineMenu = document.getElementById('lineMenu')
+document.getElementById('lineBtn').addEventListener('click', () => {
+  lineMenu.style.display = lineMenu.style.display === 'block' ? 'none' : 'block'
+})
+lineMenu.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+  document.getElementById('lineBtn').textContent = `${b.dataset.line} ▾`
+  document.getElementById('lineLabel').textContent = `${b.dataset.line} · H.264`
+  lineMenu.style.display = 'none'
+}))
+
+const stage = document.getElementById('stage')
+document.getElementById('fs').addEventListener('click', () => {
+  document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen()
+})
+document.getElementById('webFs').addEventListener('click', () => {
+  const on = stage.style.position !== 'fixed'
+  Object.assign(stage.style, on
+    ? { position: 'fixed', inset: '0', zIndex: '50', borderRadius: '0', aspectRatio: 'auto' }
+    : { position: 'relative', inset: '', zIndex: '', borderRadius: '14px', aspectRatio: '16/9' })
+})
+
+document.getElementById('diagBtn').addEventListener('click', (e) => {
+  const diag = document.getElementById('diag')
+  const open = diag.style.display === 'none'
+  diag.style.display = open ? '' : 'none'
+  e.currentTarget.textContent = open ? '连接诊断 ▴' : '连接诊断 ▾'
+  e.currentTarget.setAttribute('aria-expanded', open)
+})
+
+function showTab(name) {
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === name))
+  document.getElementById('chatPane').style.display = name === 'chat' ? 'flex' : 'none'
+  document.getElementById('peoplePane').style.display = name === 'people' ? 'block' : 'none'
+}
+document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)))
+document.getElementById('viewersBtn').addEventListener('click', () => showTab('people'))
+
+let inVoice = false, mic = false
+document.getElementById('voiceBtn').addEventListener('click', (e) => {
+  inVoice = !inVoice
+  e.currentTarget.textContent = inVoice ? '离开' : '加入'
+  e.currentTarget.style.background = inVoice ? '#2F2834' : '#C2366A'
+  document.getElementById('micBtn').style.display = inVoice ? '' : 'none'
+  document.getElementById('voiceSub').textContent = inVoice ? '你和阿澄、Kiri 等 4 人在聊' : '阿澄、Kiri 等 3 人在聊'
+})
+document.getElementById('micBtn').addEventListener('click', (e) => {
+  mic = !mic
+  e.currentTarget.textContent = mic ? '麦克风 开' : '麦克风 关'
+  e.currentTarget.style.background = mic ? '#1E6B47' : '#2F2834'
+})
+</script>
+</body>
+</html>

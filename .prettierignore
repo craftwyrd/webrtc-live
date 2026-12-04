@@ -1,0 +1,8 @@
+dist/
+node_modules/
+.data/
+docs/
+deploy/
+desktop/
+package-lock.json
+*.md

@@ -17,8 +17,11 @@ function parseEndpoint(value, name) {
   if (!value) return null;
   const match = value.match(/^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/);
   const ip = match?.[1] || match?.[2];
-  const validHost = ip && !/^[\d.]+$/.test(ip) && ip.length <= 253
-    && ip.split('.').every((label) => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label));
+  const validHost =
+    ip &&
+    !/^[\d.]+$/.test(ip) &&
+    ip.length <= 253 &&
+    ip.split('.').every((label) => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label));
   if (!match || (match[1] ? !net.isIPv6(ip) : !net.isIPv4(ip) && !validHost)) {
     throw new Error(`${name} must be an IP or hostname with a port (IPv6: [address]:port)`);
   }
@@ -28,8 +31,15 @@ function parseEndpoint(value, name) {
 function parseOrigin(value, name) {
   try {
     const url = new URL(value);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password
-      || url.pathname !== '/' || url.search || url.hash) throw new Error('invalid origin');
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.pathname !== '/' ||
+      url.search ||
+      url.hash
+    )
+      throw new Error('invalid origin');
     return url.origin;
   } catch {
     throw new Error(`${name} must be an HTTP(S) origin, for example http://127.0.0.1:1985`);
@@ -42,14 +52,22 @@ function readConfig(environment = process.env) {
   const ipv6Mapping = parseEndpoint(text('SRS_IPV6_EIP'), 'SRS_IPV6_EIP');
   const adminUsername = text('ADMIN_USERNAME').toLowerCase();
   const adminPassword = String(environment.ADMIN_PASSWORD || '');
-  if ((adminUsername || adminPassword) && (!/^[a-z0-9_]{3,32}$/.test(adminUsername) || adminPassword.length < 8 || adminPassword.length > 128)) {
-    throw new Error('ADMIN_USERNAME (3-32 letters, digits, underscores) and ADMIN_PASSWORD (8-128 characters) must both be configured');
+  if (
+    (adminUsername || adminPassword) &&
+    (!/^[a-z0-9_]{3,32}$/.test(adminUsername) || adminPassword.length < 8 || adminPassword.length > 128)
+  ) {
+    throw new Error(
+      'ADMIN_USERNAME (3-32 letters, digits, underscores) and ADMIN_PASSWORD (8-128 characters) must both be configured',
+    );
   }
   return {
     HOST: text('HOST') || '0.0.0.0',
     PORT: parsePort(text('PORT') || '21080', 'PORT'),
     SITE_NAME: text('SITE_NAME') || 'WebRTC Live',
-    SRS_NATMAP_STATE_FILE: text('SRS_NATMAP_STATE_FILE') || text('NATMAP_STATE_FILE') || stateFile('SRS_NATMAP_STATE_FILE', 'srs-natmap.json'),
+    SRS_NATMAP_STATE_FILE:
+      text('SRS_NATMAP_STATE_FILE') ||
+      text('NATMAP_STATE_FILE') ||
+      stateFile('SRS_NATMAP_STATE_FILE', 'srs-natmap.json'),
     LIVEKIT_NATMAP_STATE_FILE: stateFile('LIVEKIT_NATMAP_STATE_FILE', 'livekit-natmap.json'),
     VOICE_MODERATION_STATE_FILE: stateFile('VOICE_MODERATION_STATE_FILE', 'voice-moderation.json'),
     ROOMS_STATE_FILE: stateFile('ROOMS_STATE_FILE', 'rooms.json'),

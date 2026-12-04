@@ -9,16 +9,22 @@
     "dev": "concurrently -k -n api,web -c yellow,cyan \"npm:dev:server\" \"npm:dev:web\"",
     "dev:server": "node --watch server/app.js",
     "dev:web": "vite",
+    "dev:remote": "cross-env VITE_BACKEND_ORIGIN=https://srs.drivod.top vite",
     "build": "vite build",
     "preview": "vite preview",
     "check": "node --check server/app.js",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "pretest": "npm run build",
     "test": "node --test"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19"
   },
   "dependencies": {
+    "@fontsource/zcool-kuaile": "5.3.0",
     "@lucide/vue": "1.26.0",
     "dotenv": "16.6.1",
     "express": "5.1.0",
@@ -27,14 +33,23 @@
     "livekit-server-sdk": "^2.18.0",
     "multer": "^2.2.0",
     "photoswipe": "^5.4.4",
-    "vue": "3.5.13",
+    "reka-ui": "2.12.0",
+    "vue": "3.5.47",
     "vue-router": "4.5.0",
     "ws": "8.21.1"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@tailwindcss/vite": "4.3.5",
     "@vitejs/plugin-vue": "5.2.1",
     "concurrently": "9.1.2",
     "cross-env": "7.0.3",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "eslint-plugin-vue": "10.13.0",
+    "globals": "17.15.0",
+    "prettier": "3.10.2",
+    "tailwindcss": "4.3.5",
     "vite": "6.4.3"
   }
 }

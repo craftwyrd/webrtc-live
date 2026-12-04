@@ -9,7 +9,8 @@ npm-debug.log*
 !.env.example
 backup
 deploy
-scripts
+desktop
+docs
 test
 *.conf
 *.md

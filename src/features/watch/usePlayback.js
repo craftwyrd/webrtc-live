@@ -1,0 +1,160 @@
+import { computed, ref } from 'vue'
+import { useAppConfig } from '@/composables/useAppConfig'
+import { useNatMap } from '@/composables/useNatMap'
+import { isValidEip } from '@/lib/eip'
+import { buildSourceUrl, DEFAULT_WHEP_PATH, isCurrentSiteHost } from '@/lib/whepUrl'
+
+/**
+ * 观看页的播放源与线路：
+ *   line1  默认线路，eip 取 NATMap 当前映射
+ *   line2  IPv6 备用线路，eip 取站点配置的 srs.ipv6Eip
+ *   custom 在"自定义播放源"里手动填写
+ *
+ * @param {object} deps
+ * @param {ReturnType<typeof import('@/composables/useWhepPlayer').useWhepPlayer>} deps.player
+ * @param {(app: string, stream: string) => Promise<boolean>} deps.checkAccess
+ * @param {() => Promise<void>} deps.onAccessError 播放返回 401/403 时调用，用于重新检查权限
+ */
+export function usePlayback({ player, checkAccess, onAccessError }, initialApp, initialStream) {
+  const config = useAppConfig()
+  const natmap = useNatMap()
+  const ipv6Eip = computed(() => config.srs.ipv6Eip)
+
+  const app = ref(initialApp)
+  const stream = ref(initialStream)
+  const eip = ref('')
+  const codec = ref('h264')
+  const protocol = ref(window.location.protocol)
+  const host = ref('')
+  const rawUrl = ref(DEFAULT_WHEP_PATH)
+  const line = ref('line1')
+  const starting = ref(false)
+  const error = ref('')
+  let generation = 0
+  let disposed = false
+
+  const sourceUrl = computed(() =>
+    buildSourceUrl({
+      rawUrl: rawUrl.value,
+      protocol: protocol.value,
+      host: host.value,
+      app: app.value,
+      stream: stream.value,
+      eip: eip.value,
+      codec: codec.value,
+    }),
+  )
+  const lineOptions = computed(() => [
+    { value: 'line1', label: '默认线路' },
+    ...(ipv6Eip.value ? [{ value: 'line2', label: 'IPv6 备用' }] : []),
+    ...(line.value === 'custom' ? [{ value: 'custom', label: '自定义' }] : []),
+  ])
+  const lineLabel = computed(() => lineOptions.value.find((option) => option.value === line.value)?.label || '')
+  const isLive = computed(() => player.state.value === 'connected')
+  const isConnecting = computed(() => starting.value || player.state.value === 'connecting')
+  const canStart = computed(() => Boolean(sourceUrl.value && app.value && stream.value && isValidEip(eip.value)))
+
+  async function resolveEndpointForLine(target) {
+    if (target === 'line2') {
+      if (!ipv6Eip.value) throw new Error('IPv6 备用线路未配置')
+      return { eip: ipv6Eip.value, source: 'ipv6' }
+    }
+    return { ...(await natmap.refresh()), source: 'current' }
+  }
+
+  /** 根据地址配置判断属于哪条线路 */
+  function lineFor(source) {
+    if (!isCurrentSiteHost(source.host)) return 'custom'
+    if (ipv6Eip.value && source.eip === ipv6Eip.value) return 'line2'
+    return source.eip === natmap.mapping.value?.eip ? 'line1' : 'custom'
+  }
+
+  /** 切换到预设线路；正在播放时自动重连 */
+  async function switchLine(target) {
+    error.value = ''
+    const mapping = await resolveEndpointForLine(target)
+    line.value = target
+    protocol.value = window.location.protocol
+    host.value = ''
+    rawUrl.value = DEFAULT_WHEP_PATH
+    eip.value = mapping.eip
+    if (player.active.value) await start()
+  }
+
+  async function start() {
+    if (isConnecting.value || disposed) return
+    const current = ++generation
+    const stale = () => disposed || current !== generation
+    starting.value = true
+    error.value = ''
+    try {
+      if (!(await checkAccess(app.value, stream.value)) || stale()) return
+      if (line.value !== 'custom') eip.value = (await resolveEndpointForLine(line.value)).eip
+      if (stale()) return
+      if (!isValidEip(eip.value)) throw new Error('需要有效的 IP 或域名 eip 才能开始播放')
+      if (!sourceUrl.value) throw new Error('拉流地址格式无效')
+      await player.start(sourceUrl.value)
+    } catch (reason) {
+      if (stale()) return
+      error.value = reason?.message || String(reason)
+      if (reason?.status === 401 || reason?.status === 403) await onAccessError()
+    } finally {
+      if (current === generation) starting.value = false
+    }
+  }
+
+  function stop() {
+    generation += 1
+    starting.value = false
+    error.value = ''
+    player.stop()
+  }
+
+  /** 应用"自定义播放源"里保存的配置 */
+  function applySource(source) {
+    app.value = source.app
+    stream.value = source.stream
+    eip.value = source.eip
+    codec.value = source.codec
+    protocol.value = source.protocol
+    host.value = source.host
+    rawUrl.value = source.rawUrl || DEFAULT_WHEP_PATH
+    line.value = lineFor(source)
+  }
+
+  function setRoom(nextApp, nextStream) {
+    app.value = nextApp
+    stream.value = nextStream
+  }
+
+  function dispose() {
+    disposed = true
+    stop()
+  }
+
+  return {
+    app,
+    stream,
+    eip,
+    codec,
+    protocol,
+    host,
+    rawUrl,
+    line,
+    lineOptions,
+    lineLabel,
+    sourceUrl,
+    starting,
+    error,
+    isLive,
+    isConnecting,
+    canStart,
+    resolveEndpointForLine,
+    switchLine,
+    start,
+    stop,
+    applySource,
+    setRoom,
+    dispose,
+  }
+}

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>预览（淡粉版）· 我的直播间</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+.room-head { margin-top: 34px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 22px 26px; }
+.step-title { display: flex; align-items: center; gap: 10px; margin: 28px 0 14px; font-size: 22px; }
+.step-no { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--pink-200); color: var(--candy-ink); font-size: 16px; font-family: var(--font-display); border: 2px solid #fff; box-shadow: 0 2px 6px rgba(245,122,174,.3); text-shadow: none; }
+.opt { position: relative; text-align: left; padding: 16px 18px; border-radius: 24px; background: #fff; border: 2px solid var(--line); transition: transform .2s cubic-bezier(.3,1.6,.6,1), border-color .15s; }
+.opt:hover:not(:disabled) { transform: translateY(-3px); border-color: var(--pink-300); }
+.opt.on { background: var(--pink-50); border-color: var(--pink-400); outline: 2px dashed var(--stitch); outline-offset: -8px; }
+.opt.on::after { content: ''; position: absolute; top: -8px; right: -8px; width: 28px; height: 28px; border-radius: 50%; border: 3px solid #fff; background: var(--pink-400) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20s-6-3.7-7.7-7.4C3.1 9.8 4.8 7 7.3 7c1.7 0 2.9 1 4.7 2.6C13.8 8 15 7 16.7 7c2.5 0 4.2 2.8 3 5.6C18 16.3 12 20 12 20z' fill='white'/%3E%3C/svg%3E") center / 15px no-repeat; box-shadow: 0 3px 8px rgba(245,122,174,.4); }
+.opt:disabled { cursor: not-allowed; opacity: .6; }
+.opt strong { display: block; font-size: 15px; }
+.opt span { display: block; margin-top: 3px; font-size: 12px; color: var(--muted); }
+.opt .ico { display: grid; place-items: center; width: 46px; height: 46px; margin-bottom: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(245,122,174,.15); }
+.frame { position: relative; padding: 12px; background: #fff; border-radius: 34px; border: 2px solid var(--line); box-shadow: var(--shadow-lg); outline: 2px dashed var(--stitch); outline-offset: -7px; transition: box-shadow .3s; }
+.frame.live { box-shadow: 0 0 0 8px rgba(255,181,210,.35), var(--shadow-lg); }
+.preview { position: relative; aspect-ratio: 16 / 9; border-radius: 24px; overflow: hidden; display: grid; place-items: center; text-align: center; background: linear-gradient(135deg, #FFF0F6, #F4EDFF); color: var(--muted); }
+.toggle { position: relative; width: 52px; height: 30px; flex: none; appearance: none; margin: 0; border-radius: 999px; background: #F3DCE7; cursor: pointer; transition: background .2s; }
+.toggle::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(160,60,110,.2); transition: transform .25s cubic-bezier(.3,1.6,.6,1); }
+.toggle:checked { background: var(--pink-400); }
+.toggle:checked::after { transform: translateX(22px); }
+.row { display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 0 22px; }
+.check { display: flex; gap: 12px; align-items: flex-start; font-size: 14px; }
+.check small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.mark { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; }
+.mark.ok { background: var(--pink-100); color: var(--pink-500); }
+.mark.todo { border: 2px dashed var(--pink-300); }
+.start { width: 100%; min-height: 60px; font-size: 18px; margin-top: 22px; font-family: var(--font-display); font-weight: 400; letter-spacing: .1em; }
+.stat { font-size: 12px; color: var(--muted); } .stat b { display: block; margin-top: 2px; font-size: 16px; font-weight: 700; color: var(--ink); }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="index.html">
+      <span class="brand-mark"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.8 4.2 7.3C19.5 16.4 12 21 12 21z"/></svg></span>
+      樱花放映室
+    </a>
+    <nav class="nav" aria-label="主导航">
+      <a href="index.html">直播大厅</a>
+      <a class="on" href="publish.html">我的直播间</a>
+    </nav>
+    <div class="right">
+      <button class="user-chip" type="button" aria-label="账号菜单"><span class="avatar ears t-pink">澄</span>阿澄</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap" style="padding-bottom: 56px">
+  <section class="card stitch tape room-head">
+    <span class="avatar ears t-pink" style="width: 64px; height: 64px; font-size: 28px">澄</span>
+    <div style="flex: 1 1 260px; min-width: 0">
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+        <h1 class="sticker-text" style="margin: 0; font-size: 28px">周五电影夜：一起看老片</h1>
+        <span class="pill t-mint">已授权 · 长期</span>
+        <span class="pill" style="background: var(--pink-50); color: var(--muted)">公开房间</span>
+      </div>
+      <p style="margin: 6px 0 0; font-size: 13px; color: var(--muted)">房间地址 live/achen · 把观看链接发给朋友就能来玩啦</p>
+    </div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap">
+      <button type="button" class="btn btn-ghost">房间资料</button>
+      <button type="button" class="btn btn-ghost">观看权限与邀请</button>
+      <button type="button" class="btn btn-soft">用 OBS 推流</button>
+    </div>
+  </section>
+
+  <div style="margin-top: 6px; display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start">
+    <section style="flex: 999 1 560px; min-width: 0">
+      <h2 class="step-title sticker-text"><span class="step-no">1</span>今天想播什么？</h2>
+      <div id="sources" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px">
+        <button type="button" class="opt on" data-v="screen">
+          <span class="ico t-pink"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="4"/><path d="M8 21h8M12 17v4"/></svg></span>
+          <strong>共享屏幕</strong><span>窗口、标签页或整个屏幕</span>
+        </button>
+        <button type="button" class="opt" data-v="camera">
+          <span class="ico t-lilac"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="4"/></svg></span>
+          <strong>摄像头</strong><span>出镜聊天、才艺直播</span>
+        </button>
+      </div>
+
+      <div id="frame" class="frame" style="margin-top: 22px">
+        <div class="preview">
+          <div id="idle">
+            <svg width="72" height="62" viewBox="0 0 220 190" aria-hidden="true"><path d="M48 70 L58 18 L96 50 Z" fill="#FFE6F0" stroke="#FFB5D2" stroke-width="6" stroke-linejoin="round"/><path d="M172 70 L162 18 L124 50 Z" fill="#FFE6F0" stroke="#FFB5D2" stroke-width="6" stroke-linejoin="round"/><ellipse cx="110" cy="100" rx="76" ry="64" fill="#fff" stroke="#FFB5D2" stroke-width="6"/><path d="M70 98 q12 -10 24 0M126 98 q12 -10 24 0" fill="none" stroke="#6B3A55" stroke-width="6" stroke-linecap="round"/><ellipse cx="68" cy="122" rx="12" ry="7" fill="#FFC2DB"/><ellipse cx="152" cy="122" rx="12" ry="7" fill="#FFC2DB"/><path d="M100 118 q5 6 10 0 q5 6 10 0" fill="none" stroke="#6B3A55" stroke-width="5" stroke-linecap="round"/></svg>
+            <div class="display" style="margin-top: 10px; font-size: 22px; color: var(--pink-text)">准备好就可以开播啦</div>
+            <div id="idleHint" style="margin-top: 4px; font-size: 13px">点“开始直播”后，浏览器会请你选择要共享的窗口</div>
+          </div>
+          <div id="liveView" style="display: none; position: absolute; inset: 0; background: #2E1E2A; color: #9C7B8F; place-items: center">[ 你的直播画面 ]</div>
+          <span id="badge" class="pill" style="position: absolute; top: 16px; left: 16px; background: #fff; color: var(--muted)">未开播</span>
+          <div id="liveStats" style="display: none; position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 12px 20px; border-radius: 22px; background: rgba(255,255,255,.9); backdrop-filter: blur(8px); gap: 26px; flex-wrap: wrap; text-align: left">
+            <div class="stat">已播<b id="timer">00:00</b></div><div class="stat">观众<b>3</b></div><div class="stat">发送码率<b>5.9 Mb/s</b></div><div class="stat">画面<b id="res">1080p · 60 fps</b></div><div class="stat">RTT<b>24 ms</b></div>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="step-title sticker-text"><span class="step-no">2</span>声音</h2>
+      <div class="card">
+        <label id="sysAudio" class="row" style="border-bottom: 2px dashed var(--line)">
+          <span style="flex: 1"><strong style="font-size: 14px">系统声音</strong><span style="margin-left: 8px; font-size: 13px; color: var(--muted)">共享画面里的声音</span></span>
+          <input class="toggle" type="checkbox" checked>
+        </label>
+        <label class="row">
+          <span style="flex: 1"><strong style="font-size: 14px">麦克风</strong><span style="margin-left: 8px; font-size: 13px; color: var(--muted)">系统默认麦克风</span></span>
+          <input class="toggle" type="checkbox">
+        </label>
+      </div>
+    </section>
+
+    <aside style="flex: 1 1 340px; min-width: 300px; display: flex; flex-direction: column; gap: 22px; margin-top: 28px">
+      <section class="card" style="padding: 24px">
+        <h2 class="sticker-text" style="margin: 0; font-size: 22px; display: flex; align-items: center; gap: 10px"><span class="step-no">3</span>画质</h2>
+        <div id="presets" style="margin-top: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+          <button type="button" class="opt" data-v="720p30" data-rate="2500 kb/s" data-res="720p · 30 fps"><strong>流畅 720p</strong><span>30 帧</span></button>
+          <button type="button" class="opt" data-v="1080p30" data-rate="4000 kb/s" data-res="1080p · 30 fps"><strong>高清 1080p</strong><span>30 帧</span></button>
+          <button type="button" class="opt on" data-v="1080p60" data-rate="6000 kb/s" data-res="1080p · 60 fps"><strong>高清 1080p</strong><span>60 帧 · 推荐</span></button>
+          <button type="button" class="opt" data-v="custom" data-rate="" data-res="自定义"><strong>自定义</strong><span>分辨率、帧率、码率</span></button>
+        </div>
+        <div id="custom" style="display: none; margin-top: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+          <label class="field">宽<input type="number" value="1920"></label>
+          <label class="field">高<input type="number" value="1080"></label>
+          <label class="field">帧率<input type="number" value="60"></label>
+          <label class="field" style="grid-column: 1 / -1">码率 <span id="customRate" style="color: var(--pink-text)">5000 kb/s</span><input type="range" min="500" max="20000" step="500" value="5000" style="accent-color: #F57AAE; padding: 0; min-height: 24px; border: 0; box-shadow: none"></label>
+        </div>
+        <p id="rateHint" style="margin: 14px 0 0; font-size: 13px; color: var(--muted)">码率 6000 kb/s · 网络不太好时选低一档哦</p>
+      </section>
+
+      <section class="card stitch tape tape-lilac" style="padding: 26px 24px 24px">
+        <h2 id="checkTitle" class="sticker-text" style="margin: 0; font-size: 22px">开播前检查</h2>
+        <div style="margin-top: 16px; display: flex; flex-direction: column; gap: 14px">
+          <div class="check"><span class="mark ok"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.8 4.2 7.3C19.5 16.4 12 21 12 21z"/></svg></span><span>直播间已授权<small>live/achen · 长期授权</small></span></div>
+          <div class="check"><span class="mark ok"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.8 4.2 7.3C19.5 16.4 12 21 12 21z"/></svg></span><span>媒体线路可用<small id="lineState">默认线路 · 刚刚检测</small></span></div>
+          <div class="check"><span id="captureMark" class="mark todo"></span><span>选择共享画面<small id="captureHint">开始后由浏览器弹窗选择</small></span></div>
+        </div>
+        <button type="button" id="startBtn" class="btn btn-candy start">开始直播 ♡</button>
+      </section>
+
+      <section class="card">
+        <button type="button" id="advBtn" aria-expanded="false" style="width: 100%; min-height: 58px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; border: 0; background: transparent; font-size: 14px; font-weight: 700">高级设置<span id="advArrow" style="font-size: 12px; font-weight: 400; color: var(--muted)">线路 · 编码 · 媒体地址 ▾</span></button>
+        <div id="adv" style="display: none; padding: 0 24px 24px; flex-direction: column; gap: 12px">
+          <label class="field">推流线路<select id="lineSel"><option>默认线路（固定地址 / NATMap）</option><option>IPv6 直连</option><option>自定义媒体地址</option></select></label>
+          <label class="field">视频编码<select><option>自动协商</option><option>H.264</option><option>HEVC / H.265</option></select></label>
+          <label class="field">媒体 eip<input value="media.example.com:8003"></label>
+          <div style="padding: 10px 14px; border-radius: 14px; background: var(--pink-50); font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); overflow-wrap: anywhere">/rtc/v1/whip/?app=live&amp;stream=achen&amp;eip=media.example.com:8003</div>
+        </div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script src="fx.js"></script>
+<script>
+const $ = (id) => document.getElementById(id)
+const HEART = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.8 4.2 7.3C19.5 16.4 12 21 12 21z"/></svg>'
+let source = 'screen', live = false, timer
+function group(id, onPick) {
+  const buttons = $(id).querySelectorAll('.opt')
+  buttons.forEach((b) => b.addEventListener('click', () => {
+    if (live) return
+    buttons.forEach((x) => x.classList.toggle('on', x === b))
+    onPick(b)
+  }))
+}
+group('sources', (b) => {
+  source = b.dataset.v
+  $('sysAudio').style.display = source === 'screen' ? '' : 'none'
+  $('idleHint').textContent = source === 'screen' ? '点“开始直播”后，浏览器会请你选择要共享的窗口' : '点“开始直播”后，浏览器会请求摄像头权限'
+  $('captureHint').textContent = source === 'screen' ? '开始后由浏览器弹窗选择' : '开始后请求摄像头权限'
+})
+group('presets', (b) => {
+  const custom = b.dataset.v === 'custom'
+  $('custom').style.display = custom ? 'grid' : 'none'
+  $('rateHint').textContent = custom ? '自定义参数，适合熟悉推流的主播' : `码率 ${b.dataset.rate} · 网络不太好时选低一档哦`
+  $('res').textContent = b.dataset.res
+})
+$('custom').querySelector('input[type=range]').addEventListener('input', (e) => { $('customRate').textContent = `${e.target.value} kb/s` })
+$('lineSel').addEventListener('change', (e) => { $('lineState').textContent = `${e.target.value.split('（')[0]} · 刚刚检测` })
+$('advBtn').addEventListener('click', () => {
+  const open = $('adv').style.display === 'none'
+  $('adv').style.display = open ? 'flex' : 'none'
+  $('advArrow').textContent = `线路 · 编码 · 媒体地址 ${open ? '▴' : '▾'}`
+  $('advBtn').setAttribute('aria-expanded', open)
+})
+
+$('startBtn').addEventListener('click', (e) => {
+  live = !live
+  document.querySelectorAll('.opt').forEach((b) => { b.disabled = live })
+  $('idle').style.display = live ? 'none' : ''
+  $('liveView').style.display = live ? 'grid' : 'none'
+  $('liveStats').style.display = live ? 'flex' : 'none'
+  $('frame').classList.toggle('live', live)
+  $('badge').className = live ? 'pill live-pill' : 'pill'
+  $('badge').style.background = live ? '' : '#fff'
+  $('badge').style.color = live ? '' : 'var(--muted)'
+  $('badge').innerHTML = live ? '<svg class="beat" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.8 4.2 7.3C19.5 16.4 12 21 12 21z"/></svg>LIVE' : '未开播'
+  $('captureMark').className = live ? 'mark ok' : 'mark todo'
+  $('captureMark').innerHTML = live ? HEART : ''
+  $('captureHint').textContent = live ? (source === 'screen' ? '已共享：Chrome 标签页' : '已连接：内置摄像头') : '开始后由浏览器弹窗选择'
+  $('checkTitle').textContent = live ? '直播中～大家都在看哦' : '开播前检查'
+  e.currentTarget.textContent = live ? '结束直播' : '开始直播 ♡'
+  e.currentTarget.className = live ? 'btn btn-ghost start' : 'btn btn-candy start'
+  clearInterval(timer)
+  if (live) {
+    burstFrom(e.currentTarget, { count: 26, spread: 170, up: 40 })
+    const started = Date.now()
+    timer = setInterval(() => {
+      const s = Math.floor((Date.now() - started) / 1000)
+      $('timer').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+    }, 1000)
+  }
+})
+</script>
+</body>
+</html>

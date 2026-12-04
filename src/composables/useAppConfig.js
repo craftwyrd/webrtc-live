@@ -1,4 +1,5 @@
 import { reactive, readonly } from 'vue'
+import { fetchAppConfig } from '@/api/media'
 
 const config = reactive({
   siteName: 'WebRTC Live',
@@ -7,9 +8,7 @@ const config = reactive({
 
 export async function loadAppConfig() {
   try {
-    const response = await fetch('/api/config', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
-    if (!response.ok) throw new Error(`配置接口返回 ${response.status}`)
-    const value = await response.json()
+    const value = await fetchAppConfig()
     config.siteName = value.siteName || config.siteName
     Object.assign(config.srs, value.srs)
   } catch (error) {

@@ -1,0 +1,101 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { KeyRound, PencilLine, ShieldCheck } from '@lucide/vue'
+import { fetchRoom } from '@/api/rooms'
+import { useAuth } from '@/composables/useAuth'
+import { formatDateTime } from '@/lib/format'
+import { createDefaultRoom } from '@/lib/rooms'
+import UiAvatar from '@/components/ui/UiAvatar.vue'
+import UiBadge from '@/components/ui/UiBadge.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import UiCard from '@/components/ui/UiCard.vue'
+import ObsDialog from './ObsDialog.vue'
+import RoomAccessDialog from './RoomAccessDialog.vue'
+import RoomProfileDialog from './RoomProfileDialog.vue'
+import { usePublishSession } from './usePublishSession'
+
+const session = usePublishSession()
+const { user } = useAuth()
+const room = ref(null)
+const dialog = ref('')
+let version = 0
+
+const grant = computed(() => session.currentGrant.value)
+const grantLabel = computed(() => {
+  if (session.isAdmin.value) return '管理员 · 可直接开播'
+  if (grant.value?.mode === 'temporary') return `临时授权 · ${formatDateTime(grant.value.expiresAt)} 到期`
+  return '已授权 · 长期'
+})
+
+watch(() => grant.value?.roomId, loadRoom, { immediate: true })
+
+// 授权失效时关闭对话框
+watch(grant, (value) => {
+  if (!value) dialog.value = ''
+})
+
+async function loadRoom() {
+  const current = ++version
+  if (!grant.value) {
+    room.value = null
+    return
+  }
+  const { app, stream } = grant.value
+  room.value = createDefaultRoom(app, stream)
+  try {
+    const loaded = await fetchRoom(app, stream)
+    if (current === version && loaded) room.value = loaded
+  } catch {
+    // 读不到资料时显示默认值
+  }
+}
+
+function dialogModel(name) {
+  return computed({
+    get: () => dialog.value === name,
+    set: (open) => {
+      dialog.value = open ? name : ''
+    },
+  })
+}
+const profileOpen = dialogModel('profile')
+const accessOpen = dialogModel('access')
+const obsOpen = dialogModel('obs')
+</script>
+
+<template>
+  <UiCard v-if="grant && room" stitch tape="pink" class="flex flex-wrap items-center gap-[18px] px-[26px] py-[22px]">
+    <UiAvatar :name="room.host.name || user?.username" :color="room.host.color" :size="64" ears />
+    <div class="min-w-0 flex-[1_1_260px]">
+      <div class="flex flex-wrap items-center gap-2">
+        <h1 class="sticker-text min-w-0 text-[28px] leading-tight">{{ room.title }}</h1>
+        <UiBadge tone="mint">{{ grantLabel }}</UiBadge>
+        <UiBadge :tone="room.visibility === 'private' ? 'lilac' : 'pink'">
+          {{ room.visibility === 'private' ? '私密房间' : '公开房间' }}
+        </UiBadge>
+      </div>
+      <p class="mt-1.5 text-[13px] text-muted">
+        房间地址 <code class="font-mono">{{ grant.roomId }}</code> · 把观看链接发给朋友就能来玩啦
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <UiButton v-if="grant.mode === 'permanent'" variant="ghost" @click="dialog = 'profile'">
+        <PencilLine class="size-4" aria-hidden="true" />房间资料
+      </UiButton>
+      <UiButton variant="ghost" @click="dialog = 'access'">
+        <ShieldCheck class="size-4" aria-hidden="true" />观看权限与邀请
+      </UiButton>
+      <UiButton variant="soft" @click="dialog = 'obs'">
+        <KeyRound class="size-4" aria-hidden="true" />用 OBS 推流
+      </UiButton>
+    </div>
+
+    <RoomProfileDialog v-model:open="profileOpen" :target="grant" @saved="room = { ...room, ...$event }" />
+    <RoomAccessDialog
+      v-model:open="accessOpen"
+      :target="grant"
+      @saved="room = { ...room, visibility: $event.visibility }"
+    />
+    <ObsDialog v-model:open="obsOpen" :grant="grant" :is-admin="session.isAdmin.value" />
+  </UiCard>
+</template>

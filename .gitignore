@@ -16,4 +16,6 @@ deploy/webrtc-live/
 deploy/redis/
 webrtc-live/
 backup/
+# 预览页本地使用的字体副本（来自 @fontsource/zcool-kuaile），不入库
+docs/previews/*/fonts/
 webrtc-live.tar

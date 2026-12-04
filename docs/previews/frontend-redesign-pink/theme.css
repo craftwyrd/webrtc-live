@@ -1,0 +1,144 @@
+/* 淡粉少女风 · 设计变量与公共组件（预览用，正式版迁移到 Tailwind 主题） */
+@import url('fonts/zcool-kuaile/index.css');
+
+:root {
+  --bg: #FFF7FB;
+  --paper: #FFFFFF;
+  --ink: #6B3A55;
+  --muted: #94637F;
+  --line: #FFD9E8;
+  --stitch: #FFC9DD;
+  --pink-50: #FFF3F8;
+  --pink-100: #FFE6F0;
+  --pink-200: #FFD1E3;
+  --pink-300: #FFB5D2;
+  --pink-400: #FF95BF;
+  --pink-500: #F57AAE;
+  --pink-text: #C2457E;
+  --candy-ink: #5A1838;
+  --lilac: #F1E8FF;  --lilac-ink: #7A5BB5;
+  --peach: #FFEDE3;  --peach-ink: #B06540;
+  --mint: #E2F7EE;   --mint-ink: #3A7D62;
+  --butter: #FFF5D1; --butter-ink: #94701C;
+  --sky: #E4F1FF;    --sky-ink: #4774A3;
+  --shadow: 0 8px 24px rgba(245, 122, 174, 0.14);
+  --shadow-lg: 0 16px 40px rgba(245, 122, 174, 0.22);
+  --font-display: "ZCOOL KuaiLe", "Yuanti SC", "YouYuan", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-body: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--ink);
+  font-family: var(--font-body);
+  background-color: var(--bg);
+  /* 小爱心底纹 + 柔和色块 */
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'%3E%3Cpath d='M12 17s-4-2.5-5.2-5C6 10.2 7.1 8 9 8c1.2 0 2 .7 3 1.8C13 8.7 13.8 8 15 8c1.9 0 3 2.2 2.2 4-1.2 2.5-5.2 5-5.2 5z' fill='%23FFC9DD' fill-opacity='.45'/%3E%3Ccircle cx='36' cy='36' r='1.6' fill='%23E9D8FF'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse 60% 50% at 0% 0%, #FFE3EF 0%, transparent 70%),
+    radial-gradient(ellipse 50% 45% at 100% 10%, #F3EAFF 0%, transparent 70%),
+    radial-gradient(ellipse 60% 50% at 50% 100%, #FFF0E6 0%, transparent 70%);
+  background-attachment: fixed;
+}
+a { color: inherit; text-decoration: none; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid rgba(245, 122, 174, 0.5); outline-offset: 2px; border-radius: 12px; }
+.display { font-family: var(--font-display); font-weight: 400; letter-spacing: 0.02em; }
+/* 贴纸字：白描边 + 粉色投影 */
+.sticker-text { font-family: var(--font-display); color: var(--pink-text); text-shadow: 2px 2px 0 #fff, -2px -2px 0 #fff, 2px -2px 0 #fff, -2px 2px 0 #fff, 0 2px 0 #fff, 0 -2px 0 #fff, 2px 0 0 #fff, -2px 0 0 #fff, 4px 5px 0 var(--pink-200); }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px; }
+
+/* 顶栏 */
+.topbar { position: sticky; top: 0; z-index: 20; background: rgba(255, 255, 255, 0.78); backdrop-filter: blur(14px); border-bottom: 2px dashed var(--line); }
+.topbar .wrap { min-height: 70px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-size: 22px; color: var(--pink-text); }
+.brand-mark { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--pink-100); color: var(--pink-500); border: 2px dashed var(--pink-300); animation: wobble 3s ease-in-out infinite; }
+@keyframes wobble { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(8deg); } }
+.nav { display: flex; gap: 6px; font-size: 14px; }
+.nav a { padding: 9px 18px; border-radius: 999px; color: var(--muted); font-weight: 500; }
+.nav a:hover { background: var(--pink-50); color: var(--pink-text); }
+.nav a.on { background: var(--pink-100); color: var(--pink-text); font-weight: 700; }
+.right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+
+/* 糖果按钮 */
+.btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 22px; border-radius: 999px; border: 0; font-size: 14px; font-weight: 700; transition: transform .15s ease, box-shadow .15s ease, filter .15s; }
+.btn:hover { filter: brightness(1.03); transform: translateY(-1px); }
+.btn:active { transform: translateY(3px) scale(.98); }
+.btn-candy { background: linear-gradient(180deg, #FFC2DB 0%, #FF9EC6 100%); color: var(--candy-ink); box-shadow: inset 0 2px 0 rgba(255,255,255,.7), 0 4px 0 #F58AB8, 0 8px 18px rgba(245,122,174,.3); }
+.btn-candy::before { content: ''; position: absolute; top: 5px; left: 16px; width: 22px; height: 6px; border-radius: 999px; background: rgba(255,255,255,.75); }
+.btn-candy:active { box-shadow: inset 0 2px 0 rgba(255,255,255,.7), 0 1px 0 #F58AB8; }
+.btn-soft { background: var(--pink-100); color: var(--pink-text); }
+.btn-soft:hover { background: var(--pink-200); }
+.btn-ghost { background: #fff; color: var(--ink); border: 2px solid var(--line); }
+.btn-ghost:hover { border-color: var(--pink-300); }
+
+/* 头像 + 耳朵装扮 */
+.avatar { position: relative; flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; font-family: var(--font-display); font-size: 16px; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(245,122,174,.2); }
+.ears { isolation: isolate; }
+.ears::before, .ears::after { content: ''; position: absolute; top: -6px; width: 14px; height: 14px; background: inherit; border: 2px solid #fff; border-radius: 4px 12px 2px 12px; z-index: -1; }
+.ears::before { left: 0; transform: rotate(-14deg); }
+.ears::after { right: 0; transform: scaleX(-1) rotate(-14deg); }
+.user-chip { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 16px 0 6px; border-radius: 999px; border: 2px solid var(--line); background: #fff; font-size: 14px; font-weight: 500; }
+.user-chip:hover { border-color: var(--pink-300); }
+
+/* 马卡龙色 */
+.t-pink { background: var(--pink-100); color: var(--pink-text); }
+.t-lilac { background: var(--lilac); color: var(--lilac-ink); }
+.t-peach { background: var(--peach); color: var(--peach-ink); }
+.t-mint { background: var(--mint); color: var(--mint-ink); }
+.t-butter { background: var(--butter); color: var(--butter-ink); }
+.t-sky { background: var(--sky); color: var(--sky-ink); }
+
+/* 缝线卡片 */
+.card { position: relative; background: var(--paper); border: 2px solid var(--line); border-radius: 28px; box-shadow: var(--shadow); }
+.stitch { outline: 2px dashed var(--stitch); outline-offset: -9px; }
+/* 胶带贴纸 */
+.tape::before { content: ''; position: absolute; top: -12px; left: 50%; z-index: 2; width: 92px; height: 26px; transform: translateX(-50%) rotate(-3deg); background: repeating-linear-gradient(45deg, rgba(255,181,210,.75) 0 8px, rgba(255,214,231,.75) 8px 16px); border-radius: 3px; box-shadow: 0 2px 4px rgba(245,122,174,.15); }
+.tape.tape-lilac::before { background: repeating-linear-gradient(45deg, rgba(214,196,255,.8) 0 8px, rgba(236,227,255,.8) 8px 16px); transform: translateX(-50%) rotate(4deg); }
+/* 蕾丝花边（放在元素底部） */
+.lace { position: relative; }
+.lace::after { content: ''; position: absolute; left: 0; right: 0; bottom: -13px; height: 14px; background: radial-gradient(circle at 10px 0, transparent 0 0, var(--lace-color, #fff) 0 10px, transparent 10.5px) 0 0 / 20px 14px repeat-x; }
+
+.pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+.live-pill { background: linear-gradient(180deg, #FF9EC6, #F57AAE); color: #fff; letter-spacing: .05em; box-shadow: 0 3px 10px rgba(245,122,174,.4); text-shadow: 0 1px 0 rgba(160,40,90,.35); }
+.live-pill .beat { width: 12px; height: 12px; animation: beat 1.1s ease-in-out infinite; }
+@keyframes beat { 0%, 100% { transform: scale(1); } 30% { transform: scale(1.3); } 60% { transform: scale(.95); } }
+
+/* 分段控件 */
+.seg { display: inline-flex; gap: 4px; padding: 5px; border-radius: 999px; background: #fff; border: 2px solid var(--line); }
+.seg button { min-height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; }
+.seg button.on { background: var(--pink-200); color: var(--candy-ink); font-weight: 700; }
+
+/* 输入 */
+.search { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 16px; border-radius: 999px; background: #fff; border: 2px solid var(--line); color: var(--pink-400); }
+.search:focus-within { border-color: var(--pink-300); box-shadow: 0 0 0 4px var(--pink-50); }
+.search input { width: 210px; border: 0; outline: 0; background: transparent; font-size: 14px; color: var(--ink); }
+.search input::placeholder, .input::placeholder { color: #C79AB2; }
+.field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
+.field input, .field select, .input { min-height: 42px; padding: 0 14px; border-radius: 14px; border: 2px solid var(--line); background: #fff; color: var(--ink); outline: 0; }
+.field input:focus, .field select:focus, .input:focus { border-color: var(--pink-300); box-shadow: 0 0 0 4px var(--pink-50); }
+
+/* 装饰 */
+.sticker { position: absolute; pointer-events: none; }
+.float { animation: float 4s ease-in-out infinite; }
+@keyframes float { 0%, 100% { transform: translateY(0) rotate(var(--r, 0deg)); } 50% { transform: translateY(-8px) rotate(var(--r, 0deg)); } }
+.twinkle { animation: twinkle 2.4s ease-in-out infinite; }
+@keyframes twinkle { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .4; transform: scale(.75); } }
+.kao { font-family: var(--font-body); color: var(--pink-400); font-weight: 700; white-space: nowrap; }
+
+/* 樱花飘落 */
+.petal { position: fixed; top: -30px; z-index: 0; pointer-events: none; color: var(--pink-300); opacity: .8; animation: fall linear infinite; }
+@keyframes fall { 0% { transform: translate(0, -20px) rotate(0deg); } 100% { transform: translate(var(--sway), 110vh) rotate(var(--spin)); } }
+main, header, .layout { position: relative; z-index: 1; }
+
+/* 撒星星 */
+.burst { position: fixed; pointer-events: none; z-index: 100; animation: burst .9s ease-out forwards; }
+@keyframes burst { to { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(.4); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .float, .twinkle, .live-pill .beat, .brand-mark { animation: none; }
+  .petal { display: none; }
+}

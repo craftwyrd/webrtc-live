@@ -1,8 +1,13 @@
 import { computed, onScopeDispose, reactive, ref } from 'vue'
 import { useNatMap } from './useNatMap'
-import { connectionLabel, waitForIceGathering } from './webrtc'
-import { EMPTY_CONNECTION, readConnectionStats } from './connectionStats.mjs'
+import { EMPTY_CONNECTION, readConnectionStats } from '@/lib/connectionStats.mjs'
+import { connectionLabel, waitForIceGathering } from '@/lib/webrtc'
 
+const STATS_INTERVAL = 1000
+
+/**
+ * WHEP 播放：向 SRS 发起只收不发的 WebRTC 连接
+ */
 export function useWhepPlayer() {
   const { withCurrentEip } = useNatMap()
   const state = ref('idle')
@@ -10,6 +15,7 @@ export function useWhepPlayer() {
   const currentUrl = ref('')
   const stats = reactive({ bitrate: 0, fps: 0, resolution: '-', packetsLost: 0, rtt: '-' })
   const connection = reactive({ ...EMPTY_CONNECTION })
+
   let peerConnection = null
   let mediaStream = null
   let videoElement = null
@@ -26,6 +32,7 @@ export function useWhepPlayer() {
   async function start(baseUrl) {
     stop()
     const generation = connectionGeneration
+    const isCurrent = () => generation === connectionGeneration
     const controller = new AbortController()
     signalingController = controller
     state.value = 'connecting'
@@ -33,7 +40,7 @@ export function useWhepPlayer() {
 
     try {
       const resolvedUrl = await withCurrentEip(baseUrl)
-      if (generation !== connectionGeneration) return
+      if (!isCurrent()) return
       currentUrl.value = resolvedUrl
       mediaStream = new MediaStream()
       const currentStream = mediaStream
@@ -44,20 +51,19 @@ export function useWhepPlayer() {
       currentPeer.addTransceiver('audio', { direction: 'recvonly' })
       currentPeer.addTransceiver('video', { direction: 'recvonly' })
       currentPeer.addEventListener('track', ({ track }) => {
-        if (generation !== connectionGeneration) { track.stop(); return }
-        if (!currentStream.getTracks().some((current) => current.id === track.id)) {
-          currentStream.addTrack(track)
+        if (!isCurrent()) {
+          track.stop()
+          return
         }
-        if (videoElement) videoElement.play().catch(() => {})
+        if (!currentStream.getTracks().some((current) => current.id === track.id)) currentStream.addTrack(track)
+        videoElement?.play().catch(() => {})
       })
-      peerConnection.addEventListener('connectionstatechange', handleConnectionState)
+      currentPeer.addEventListener('connectionstatechange', handleConnectionState)
 
-      const offer = await currentPeer.createOffer()
-      if (generation !== connectionGeneration) return
-      await currentPeer.setLocalDescription(offer)
-      if (generation !== connectionGeneration) return
+      await currentPeer.setLocalDescription(await currentPeer.createOffer())
+      if (!isCurrent()) return
       await waitForIceGathering(currentPeer)
-      if (generation !== connectionGeneration) return
+      if (!isCurrent()) return
 
       message.value = '正在与 SRS 协商'
       const response = await fetch(currentUrl.value, {
@@ -72,12 +78,12 @@ export function useWhepPlayer() {
       }
 
       const sdp = await response.text()
-      if (generation !== connectionGeneration) return
+      if (!isCurrent()) return
       await currentPeer.setRemoteDescription({ type: 'answer', sdp })
-      if (generation !== connectionGeneration) return
+      if (!isCurrent()) return
       startStats()
     } catch (error) {
-      if (generation !== connectionGeneration) return
+      if (!isCurrent()) return
       state.value = 'error'
       message.value = error.message || String(error)
       closePeerConnection()
@@ -96,25 +102,29 @@ export function useWhepPlayer() {
   function startStats() {
     stopStats()
     previous = { bytes: 0, frames: 0, time: performance.now() }
-    statsTimer = window.setInterval(readStats, 1000)
+    statsTimer = window.setInterval(readStats, STATS_INTERVAL)
   }
 
   async function readStats() {
-    if (!peerConnection) return
     const current = peerConnection
+    if (!current) return
     let reports
-    try { reports = await current.getStats() } catch { return }
+    try {
+      reports = await current.getStats()
+    } catch {
+      return
+    }
     if (current !== peerConnection) return
+
     let inboundVideo
     reports.forEach((report) => {
       if (report.type === 'inbound-rtp' && report.kind === 'video') inboundVideo = report
     })
-
     if (inboundVideo) {
       const now = performance.now()
       const seconds = Math.max((now - previous.time) / 1000, 0.001)
-      stats.bitrate = Math.max(0, Math.round(((inboundVideo.bytesReceived - previous.bytes) * 8) / seconds / 1000))
       const framesDecoded = inboundVideo.framesDecoded || 0
+      stats.bitrate = Math.max(0, Math.round(((inboundVideo.bytesReceived - previous.bytes) * 8) / seconds / 1000))
       stats.fps = Math.max(0, Math.round((framesDecoded - previous.frames) / seconds))
       stats.packetsLost = inboundVideo.packetsLost || 0
       previous = { bytes: inboundVideo.bytesReceived || 0, frames: framesDecoded, time: now }
@@ -140,7 +150,7 @@ export function useWhepPlayer() {
       peerConnection.close()
     }
     peerConnection = null
-    if (mediaStream) mediaStream.getTracks().forEach((track) => track.stop())
+    mediaStream?.getTracks().forEach((track) => track.stop())
     mediaStream = null
     if (videoElement) videoElement.srcObject = null
   }

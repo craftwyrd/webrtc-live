@@ -1,74 +1,219 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
-import { ArrowUpRight, LockKeyhole, Radio, RefreshCw, Search } from '@lucide/vue'
-import { useAppConfig } from '../composables/useAppConfig'
-import { loadAuth, useAuth } from '../composables/useAuth'
-import { fetchDirectory } from '../composables/useRoomDirectory'
-import '../directory.css'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { RefreshCw, Search } from '@lucide/vue'
+import { fetchDirectory } from '@/api/rooms'
+import { useAppConfig } from '@/composables/useAppConfig'
+import { useAuth } from '@/composables/useAuth'
+import UiButton from '@/components/ui/UiButton.vue'
+import UiEmpty from '@/components/ui/UiEmpty.vue'
+import UiSegmented from '@/components/ui/UiSegmented.vue'
+import UiSticker from '@/components/ui/UiSticker.vue'
+import CatMascot from '@/features/home/CatMascot.vue'
+import OfflineRoomItem from '@/features/home/OfflineRoomItem.vue'
+import RoomCard from '@/features/home/RoomCard.vue'
+
+const REFRESH_INTERVAL = 15000
+const FILTERS = [
+  { value: 'all', label: '全部' },
+  { value: 'public', label: '公开' },
+  { value: 'private', label: '我被邀请的' },
+]
 
 const config = useAppConfig()
-const auth = useAuth()
+const { user } = useAuth()
 const rooms = ref([])
+const statusAvailable = ref(false)
 const loading = ref(false)
 const loaded = ref(false)
 const error = ref('')
-const liveStatusAvailable = ref(false)
+const filter = ref('all')
 const search = ref('')
-const onlyLive = ref(false)
-const onlineCount = computed(() => liveStatusAvailable.value ? rooms.value.filter((room) => room.live).length : '—')
-const visibleRooms = computed(() => {
-  const query = search.value.trim().toLowerCase()
-  return rooms.value.filter((room) => (!onlyLive.value || (liveStatusAvailable.value && room.live))
-    && (!query || `${room.title} ${room.description} ${room.host.name} ${room.id}`.toLowerCase().includes(query)))
+let timer = null
+
+const greeting = computed(() => {
+  const hour = new Date().getHours()
+  const period =
+    hour < 6 ? '夜深了' : hour < 11 ? '早上好呀' : hour < 14 ? '中午好呀' : hour < 18 ? '下午好呀' : '晚上好呀'
+  return user.value ? `${period}，${user.value.username}` : `${period}，欢迎光临`
 })
-let timer
+
+const matchingRooms = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  return rooms.value.filter((room) => {
+    if (filter.value !== 'all' && (room.visibility === 'private') !== (filter.value === 'private')) return false
+    if (!query) return true
+    return `${room.title} ${room.description} ${room.host.name} ${room.id}`.toLowerCase().includes(query)
+  })
+})
+// 直播状态不可用时，所有房间都放在主列表里
+const liveRooms = computed(() =>
+  statusAvailable.value ? matchingRooms.value.filter((room) => room.live) : matchingRooms.value,
+)
+const offlineRooms = computed(() => (statusAvailable.value ? matchingRooms.value.filter((room) => !room.live) : []))
+const liveCount = computed(() => {
+  if (!loaded.value || !statusAvailable.value) return null
+  return rooms.value.filter((room) => room.live).length
+})
 
 async function refresh() {
   if (loading.value) return
   loading.value = true
   try {
     const directory = await fetchDirectory()
-    rooms.value = directory.rooms
-    liveStatusAvailable.value = directory.liveStatusAvailable
-    loaded.value = true
+    rooms.value = directory.rooms || []
+    statusAvailable.value = Boolean(directory.liveStatusAvailable)
     error.value = ''
   } catch (reason) {
     error.value = reason.message
-    liveStatusAvailable.value = false
-  } finally { loading.value = false }
+    statusAvailable.value = false
+  } finally {
+    loaded.value = true
+    loading.value = false
+  }
 }
 
-onMounted(() => { refresh(); loadAuth().catch(() => {}); timer = window.setInterval(refresh, 15000) })
-onUnmounted(() => window.clearInterval(timer))
+onMounted(() => {
+  refresh()
+  timer = window.setInterval(refresh, REFRESH_INTERVAL)
+})
+onBeforeUnmount(() => window.clearInterval(timer))
 </script>
 
 <template>
-  <section class="directory-page">
-    <div class="directory-shell">
-      <header class="directory-topbar">
-        <RouterLink to="/" class="directory-brand"><span><Radio :size="22" /></span>{{ config.siteName }}</RouterLink>
-        <nav aria-label="主导航"><RouterLink v-if="!auth.user" :to="{ path: '/login', query: { next: '/' } }">登录 / 注册</RouterLink><RouterLink v-if="auth.user?.role === 'admin'" to="/admin">管理后台</RouterLink><RouterLink class="directory-publish" to="/publish">{{ auth.user ? '我的直播间' : '我要开播' }} <ArrowUpRight :size="16" /></RouterLink></nav>
-      </header>
-      <header class="directory-hero">
-        <div><span class="directory-kicker">LIVE, TOGETHER</span><h1>总有一间，<br>值得一起看。</h1><p>发现正在发生的精彩，也为熟悉的主播留一个位置。<br>选择直播间，即可进入观看。</p></div>
-        <div class="directory-counter"><span class="directory-counter-dot" /><strong>{{ onlineCount }}</strong><span>个房间正在直播</span><small>公开房间无需登录，随时入座</small></div>
-      </header>
-      <div class="directory-tools">
-        <div class="directory-tabs" aria-label="筛选直播间"><button type="button" :aria-pressed="!onlyLive" @click="onlyLive = false">全部房间 <span>{{ rooms.length }}</span></button><button type="button" :aria-pressed="onlyLive" @click="onlyLive = true">正在直播</button></div>
-        <label class="directory-search"><Search :size="16" /><input v-model="search" type="search" aria-label="搜索直播间或主播" placeholder="找一个房间，或一位主播…"></label>
-        <button class="directory-refresh" type="button" :disabled="loading" aria-label="刷新直播间" @click="refresh"><RefreshCw :size="17" :class="{ spinning: loading }" /></button>
+  <div class="mx-auto max-w-[1200px] px-4 pb-14 sm:px-7">
+    <!-- 欢迎区 -->
+    <section
+      class="lace relative mt-7 flex flex-wrap items-center justify-between gap-7 rounded-t-[36px] bg-[linear-gradient(135deg,#ffe9f2_0%,#fff4f8_50%,#f5eeff_100%)] px-7 pt-11 pb-13 outline-2 -outline-offset-[12px] outline-stitch outline-dashed [--lace-color:#ffe9f2] sm:px-12"
+    >
+      <UiSticker kind="bow" :size="58" class="top-[22px] left-[52%] animate-float [--r:-16deg]" />
+      <UiSticker kind="sparkle" color="#FFD66B" class="top-[34px] right-9 animate-twinkle" />
+      <UiSticker
+        kind="sparkle"
+        color="#C9B3FF"
+        :size="16"
+        class="bottom-10 left-[46%] animate-twinkle [animation-delay:0.7s]"
+      />
+      <UiSticker kind="heart" color="#FF95BF" :size="14" class="top-7 left-7 animate-twinkle [animation-delay:1.2s]" />
+
+      <div class="relative max-w-[580px]">
+        <span
+          class="inline-flex items-center gap-1.5 rounded-full border-2 border-pink-200 bg-white px-3 py-1 text-xs font-bold text-pink-ink"
+        >
+          {{ greeting }} <span class="kao" aria-hidden="true">(｡•ᴗ•｡)♡</span>
+        </span>
+        <h1 class="sticker-text mt-[18px] text-[clamp(34px,4.6vw,52px)] leading-[1.3]">
+          今晚想和谁<br />一起看直播呢？
+        </h1>
+        <p class="mt-3.5 text-[15px] leading-[1.9] text-muted">
+          挑一间亮着小灯的房间坐下来吧～<br />公开房间不用登录，私密房间凭邀请入座。
+        </p>
       </div>
-      <p v-if="error" class="directory-warning" role="alert">{{ error }} <button type="button" @click="refresh">重试</button></p>
-      <p v-else-if="loaded && !liveStatusAvailable" class="directory-warning" role="status">暂时无法获取直播状态，固定房间仍可浏览。</p>
-      <div v-if="visibleRooms.length" class="directory-grid">
-        <RouterLink v-for="room in visibleRooms" :key="room.id" class="directory-room" :to="{ path: '/watch', query: { app: room.app, stream: room.stream } }">
-          <div class="directory-room-cover" :data-color="room.host.color"><span class="directory-room-monogram" aria-hidden="true">{{ room.host.avatar }}</span><span class="directory-status" :class="{ live: liveStatusAvailable && room.live }"><i />{{ !liveStatusAvailable ? '状态未知' : room.live ? '正在直播' : '暂未开播' }}</span><span v-if="room.visibility === 'private'" class="directory-private"><LockKeyhole :size="12" aria-hidden="true" />私密</span><span class="directory-room-type">{{ room.permanent ? '常驻直播间' : '本场直播' }}</span><ArrowUpRight class="directory-room-arrow" :size="23" /></div>
-          <div class="directory-room-info"><h2>{{ room.title }}</h2><p>{{ room.description || '主播还没有填写简介。' }}</p><footer><span>{{ room.host.name }}</span><span>{{ liveStatusAvailable && room.live ? `${room.viewers} 人观看` : '进入房间 →' }}</span></footer></div>
-        </RouterLink>
+      <CatMascot :live-count="liveCount" />
+    </section>
+
+    <!-- 工具栏 -->
+    <div class="mt-11 mb-[22px] flex flex-wrap items-center justify-between gap-3.5">
+      <h2 class="sticker-text flex items-center gap-2 text-[26px]">
+        <svg class="size-[26px] text-pink-400" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M12 2c.6 4.6 2.4 7.4 10 10-7.6 2.6-9.4 5.4-10 10-.6-4.6-2.4-7.4-10-10 7.6-2.6 9.4-5.4 10-10z"
+          />
+        </svg>
+        {{ statusAvailable ? '正在直播' : '直播间' }}
+      </h2>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <UiSegmented v-model="filter" :options="FILTERS" label="筛选直播间" />
+        <label
+          class="flex min-h-[46px] items-center gap-2 rounded-full border-2 border-line bg-white px-4 text-pink-400 focus-within:border-pink-300 focus-within:shadow-[0_0_0_4px_var(--color-pink-50)]"
+        >
+          <Search class="size-4" aria-hidden="true" />
+          <input
+            v-model="search"
+            type="search"
+            aria-label="搜索直播间或主播"
+            placeholder="找房间，或找主播～"
+            class="w-[200px] bg-transparent text-sm text-ink outline-none max-sm:w-full"
+          />
+        </label>
+        <UiButton icon variant="ghost" aria-label="刷新直播间列表" :disabled="loading" @click="refresh">
+          <RefreshCw :class="['size-4', loading && 'animate-spin']" aria-hidden="true" />
+        </UiButton>
       </div>
-      <div v-else class="directory-empty"><Radio :size="32" /><h2>{{ loading && !loaded ? '正在寻找直播间…' : search ? '没有找到匹配的房间' : onlyLive ? liveStatusAvailable ? '此刻没有正在进行的直播' : '直播状态暂不可用' : '第一间直播，等待开场' }}</h2><p>{{ search ? '试试其他名称，或清空搜索条件。' : '长期授权的主播拥有固定房间，临时直播开播后会出现在这里。' }}</p><RouterLink v-if="!search && !onlyLive" to="/publish">申请自己的直播间 <ArrowUpRight :size="15" /></RouterLink></div>
-      <footer class="directory-footer"><span>{{ config.siteName }}</span><span>每 15 秒更新 · 房间名称可变，熟悉的地址不变</span></footer>
     </div>
-  </section>
+
+    <p v-if="error" class="mb-5 flex items-center gap-3 rounded-2xl t-danger px-4 py-3 text-sm" role="alert">
+      {{ error }}
+      <UiButton size="sm" variant="ghost" class="ml-auto" @click="refresh">重试</UiButton>
+    </p>
+    <p v-else-if="loaded && !statusAvailable" class="mb-5 rounded-2xl t-butter px-4 py-3 text-sm" role="status">
+      暂时拿不到直播状态，房间仍然可以进入哦。
+    </p>
+
+    <!-- 正在直播 -->
+    <section aria-label="正在直播" class="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-6 gap-y-[30px]">
+      <RoomCard
+        v-for="(room, index) in liveRooms"
+        :key="room.id"
+        :room="room"
+        :status-available="statusAvailable"
+        :tape="index % 2 ? 'lilac' : 'pink'"
+      />
+      <div
+        v-if="!liveRooms.length"
+        class="col-span-full rounded-[28px] border-2 border-dashed border-pink-300 bg-white/70"
+      >
+        <UiEmpty v-if="!loaded" title="正在找直播间…" kao="(っ˘ω˘ς )" />
+        <UiEmpty
+          v-else-if="search || filter !== 'all'"
+          title="这里空空的呢"
+          description="换个关键词或筛选条件试试吧"
+          kao="(｡•́︿•̀｡)"
+        />
+        <UiEmpty
+          v-else
+          title="现在还没有人在直播"
+          :description="
+            offlineRooms.length
+              ? '下面的常驻小房间开播后会出现在这里'
+              : '长期授权的主播有固定房间，临时直播开播后也会出现在这里'
+          "
+          kao="(˘ω˘)zzZ"
+        />
+      </div>
+    </section>
+
+    <!-- 常驻小房间 -->
+    <section v-if="offlineRooms.length" class="mt-13">
+      <div class="flex flex-wrap items-baseline justify-between gap-4">
+        <h2 class="sticker-text text-2xl">常驻小房间</h2>
+        <span class="text-[13px] text-muted">
+          主播在休息中 · 开播后会出现在上面 <span class="kao" aria-hidden="true">(˘ω˘)zzZ</span>
+        </span>
+      </div>
+      <div class="mt-[18px] grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+        <OfflineRoomItem v-for="room in offlineRooms" :key="room.id" :room="room" />
+      </div>
+    </section>
+
+    <!-- 开播引导 -->
+    <section
+      class="relative mt-14 flex flex-wrap items-center justify-between gap-5 rounded-[32px] border-2 border-white bg-[linear-gradient(120deg,#ffe0ee,#f1e8ff)] px-7 py-8 shadow-soft outline-2 -outline-offset-[10px] outline-stitch outline-dashed sm:px-10"
+    >
+      <UiSticker kind="bow" color="#C9B3FF" :size="50" class="-top-[22px] right-[28%] animate-float [--r:10deg]" />
+      <div>
+        <h2 class="sticker-text text-[26px]">也想拥有自己的小房间吗？</h2>
+        <p class="mt-2 text-sm text-muted">
+          登录后申请直播间，管理员批准就能开播啦。浏览器直接推流，也支持 OBS。
+          <span class="kao" aria-hidden="true">٩(ˊᗜˋ*)و</span>
+        </p>
+      </div>
+      <UiButton variant="candy" to="/publish">{{ user ? '去我的直播间' : '申请直播间' }}</UiButton>
+    </section>
+
+    <footer class="mt-8 flex flex-wrap justify-between gap-4 text-xs text-muted">
+      <span>{{ config.siteName }} ♡</span>
+      <span>列表每 15 秒自动刷新</span>
+    </footer>
+  </div>
 </template>

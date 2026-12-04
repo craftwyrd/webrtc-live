@@ -1,48 +1,138 @@
 <script setup>
-import { ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { signIn } from '../composables/useAuth'
-import '../account.css'
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, Eye, EyeOff, Heart } from '@lucide/vue'
+import { useAppConfig } from '@/composables/useAppConfig'
+import { signIn } from '@/composables/useAuth'
+import { burstFrom } from '@/lib/fx'
+import UiButton from '@/components/ui/UiButton.vue'
+import UiCard from '@/components/ui/UiCard.vue'
+import UiField from '@/components/ui/UiField.vue'
+import UiSegmented from '@/components/ui/UiSegmented.vue'
+import UiSticker from '@/components/ui/UiSticker.vue'
+
+// 只允许跳回站内页面，避免登录后被带去其他网站
+const SAFE_NEXT = /^(?:\/|\/(?:publish|admin|watch|rtc\/whep)\/?)(?:[?#]|$)/
+const USERNAME_PATTERN = '[A-Za-z0-9_]{3,32}'
+const MODES = [
+  { value: 'login', label: '登录' },
+  { value: 'register', label: '注册' },
+]
 
 const route = useRoute()
 const router = useRouter()
+const config = useAppConfig()
 const mode = ref('login')
 const username = ref('')
 const password = ref('')
+const showPassword = ref(false)
 const busy = ref(false)
 const error = ref('')
+const submitButton = ref(null)
+
+const isLogin = computed(() => mode.value === 'login')
+const passwordChanged = computed(() => route.query.passwordChanged === '1')
+const cleanupPending = computed(() => route.query.cleanupPending === '1')
 
 async function submit() {
+  if (busy.value) return
   busy.value = true
   error.value = ''
   try {
     await signIn(mode.value, username.value, password.value)
     password.value = ''
+    burstFrom(submitButton.value?.$el, { count: 16 })
     const next = route.query.next
-    const safeNext = typeof next === 'string' && /^(?:\/|\/(?:publish|admin|watch|rtc\/whep)\/?)(?:[?#]|$)/.test(next)
-    await router.replace(safeNext ? next : '/publish')
-  } catch (reason) { error.value = reason.message }
-  finally { busy.value = false }
+    await router.replace(typeof next === 'string' && SAFE_NEXT.test(next) ? next : '/publish')
+  } catch (reason) {
+    error.value = reason.message
+  } finally {
+    busy.value = false
+  }
 }
 </script>
 
 <template>
-  <section class="account-page">
-    <div class="account-intro"><span class="account-kicker">LIVE, TOGETHER</span><h1>把你的精彩<br>带到直播间。</h1><p>公开房间无需登录，私密房间凭账号邀请入座。<br>想要开播？登录后申请房间，审核通过即可分享。</p><RouterLink to="/">← 先去看看直播</RouterLink></div>
-    <form class="account-card" @submit.prevent="submit">
-      <div class="account-tabs"><button type="button" :aria-pressed="mode === 'login'" @click="mode = 'login'; error = ''">登录账号</button><button type="button" :aria-pressed="mode === 'register'" @click="mode = 'register'; error = ''">注册账号</button></div>
-      <h2>{{ mode === 'login' ? '欢迎回来' : '从一个账号开始' }}</h2>
-      <p>{{ mode === 'login' ? '请使用主播邀请的账号登录，或登录管理自己的直播间。' : '注册后可接受主播邀请；申请开播需经管理员批准。' }}</p>
-      <p v-if="route.query.passwordChanged === '1'" class="password-changed-notice" role="status">密码已更新，请使用新密码重新登录。<span v-if="route.query.cleanupPending === '1'">旧登录已失效，直播连接暂未全部断开，请联系管理员检查。</span></p>
-      <label>账号<input v-model.trim="username" name="username" autocomplete="username" pattern="[A-Za-z0-9_]{3,32}" minlength="3" maxlength="32" placeholder="3–32 位字母、数字或下划线" required></label>
-      <label>密码<input v-model="password" name="password" type="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" minlength="8" maxlength="128" placeholder="至少 8 个字符" required></label>
-      <p v-if="error" class="account-error" role="alert">{{ error }}</p>
-      <button class="account-primary" type="submit" :disabled="busy">{{ busy ? '请稍候…' : mode === 'login' ? '登录' : '注册并登录' }}</button>
-    </form>
-  </section>
-</template>
+  <div class="mx-auto grid max-w-[1040px] items-center gap-10 px-4 py-12 sm:px-7 md:grid-cols-[1fr_420px] md:py-20">
+    <section class="relative">
+      <UiSticker kind="bow" :size="56" class="-top-8 left-[40%] animate-float [--r:-12deg]" />
+      <UiSticker kind="sparkle" color="#FFD66B" class="top-2 right-10 animate-twinkle" />
+      <p class="kao text-lg" aria-hidden="true">(｡•ᴗ•｡)♡</p>
+      <h1 class="sticker-text mt-3 text-[clamp(32px,4.4vw,48px)] leading-[1.3]">欢迎来到<br />{{ config.siteName }}</h1>
+      <p class="mt-4 text-[15px] leading-[1.9] text-muted">
+        公开房间不用登录也能看，私密房间凭账号邀请入座。<br />
+        想自己开播？登录后申请直播间，管理员批准就可以啦。
+      </p>
+      <UiButton variant="plain" to="/" class="mt-5 !px-3">
+        <ArrowLeft class="size-4" aria-hidden="true" />先去逛逛直播大厅
+      </UiButton>
+    </section>
 
-<style scoped>
-.account-card .password-changed-notice { padding: 12px 14px; border: 1px solid #c9dfd0; border-radius: 9px; background: #edf5ef; color: #24633f; font-size: 13px; line-height: 1.7; }
-.password-changed-notice span { display: block; margin-top: 6px; color: #8b4a23; }
-</style>
+    <UiCard stitch tape="pink" class="px-7 pt-9 pb-8 sm:px-9">
+      <div class="flex justify-center">
+        <UiSegmented v-model="mode" :options="MODES" label="登录或注册" @update:model-value="error = ''" />
+      </div>
+      <h2 class="mt-6 text-center font-display text-[26px] text-pink-ink">
+        {{ isLogin ? '欢迎回来' : '先注册一个账号吧' }}
+      </h2>
+      <p class="mt-1.5 text-center text-sm leading-relaxed text-muted">
+        {{ isLogin ? '用主播邀请的账号登录，或者管理自己的直播间' : '注册后就能接受主播邀请；申请开播需要管理员批准' }}
+      </p>
+
+      <p v-if="passwordChanged" class="mt-5 rounded-2xl t-mint px-4 py-3 text-sm leading-relaxed" role="status">
+        密码已更新，请用新密码重新登录。
+        <span v-if="cleanupPending" class="mt-1 block text-peach-ink">
+          旧登录已失效，但还有直播连接没有完全断开，请联系管理员检查。
+        </span>
+      </p>
+
+      <form class="mt-6 grid gap-4" @submit.prevent="submit">
+        <UiField v-slot="{ id, describedby }" label="账号" hint="3–32 位字母、数字或下划线">
+          <input
+            :id="id"
+            v-model.trim="username"
+            name="username"
+            class="field-input"
+            autocomplete="username"
+            :pattern="USERNAME_PATTERN"
+            minlength="3"
+            maxlength="32"
+            required
+            :aria-describedby="describedby"
+          />
+        </UiField>
+        <UiField v-slot="{ id, describedby }" label="密码" hint="至少 8 个字符">
+          <div class="relative">
+            <input
+              :id="id"
+              v-model="password"
+              name="password"
+              :type="showPassword ? 'text' : 'password'"
+              class="field-input pr-12"
+              :autocomplete="isLogin ? 'current-password' : 'new-password'"
+              minlength="8"
+              maxlength="128"
+              required
+              :aria-describedby="describedby"
+            />
+            <button
+              type="button"
+              class="absolute inset-y-0 right-1 grid w-10 place-items-center rounded-full text-faint hover:text-pink-ink"
+              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+              :aria-pressed="showPassword"
+              @click="showPassword = !showPassword"
+            >
+              <EyeOff v-if="showPassword" class="size-[18px]" aria-hidden="true" />
+              <Eye v-else class="size-[18px]" aria-hidden="true" />
+            </button>
+          </div>
+        </UiField>
+        <p v-if="error" class="rounded-2xl t-danger px-4 py-2.5 text-sm" role="alert">{{ error }}</p>
+        <UiButton ref="submitButton" type="submit" variant="candy" size="lg" class="mt-1 w-full" :loading="busy">
+          <Heart v-if="!busy" class="size-[18px]" fill="currentColor" aria-hidden="true" />
+          {{ busy ? '请稍候…' : isLogin ? '登录' : '注册并登录' }}
+        </UiButton>
+      </form>
+    </UiCard>
+  </div>
+</template>

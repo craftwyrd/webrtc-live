@@ -2,25 +2,45 @@
 
 ## Project Structure & Module Organization
 
-- `src/` contains the Vue 3 client: page components in `src/views/`, streaming and room logic in `src/composables/`, and global CSS at the directory root.
-- `server/app.js` is the Express and WebSocket backend. It serves the built client, stores room/NATMap state, handles uploads, and proxies SRS WHIP/WHEP requests.
-- `test/app.test.js` contains backend integration tests.
-- `scripts/` holds router-side utilities; `deploy/`, `compose.yaml`, `Dockerfile`, and `srs.drivod.top.conf` hold deployment configuration.
+- `src/` is the Vue 3 client (Tailwind CSS v4 + Reka UI, `@` aliases `src/`):
+  - `views/` — one thin page per route; pages compose feature components.
+  - `features/<page>/` — page-specific components and composables (`watch/`, `publish/`, `home/`, `admin/`). Share page state through a `provide`/`inject` context (`features/watch/context.js`, `features/publish/usePublishSession.js`) instead of deep prop chains.
+  - `components/ui/` — generic `Ui*` building blocks (button, card, dialog, confirm, field, tabs, menu…); `components/layout/` — app shell (header, account menu); `components/media/` — shared streaming widgets.
+  - `composables/` — cross-page state and media logic (`useAuth`, `useWhepPlayer`, `useWhipPublisher`, `useWatchRoom`, `useToast`…).
+  - `api/` — every HTTP call goes through `api/http.js` (`request()` handles CSRF, timeouts, 401 and Chinese error messages); add new endpoints as functions here rather than calling `fetch` in components.
+  - `lib/` — pure helpers without Vue state (formatting, URL building, validation).
+  - `styles/main.css` — the only global stylesheet: theme tokens in `@theme`, shared classes (`.card`, `.btn`, `.field-input`, `.t-*` tones…) in `@layer components`. Prefer Tailwind utilities in templates; use scoped styles only for things utilities cannot express (keyframes, complex selectors).
+- `server/` is the Express and WebSocket backend:
+  - `app.js` assembles the app (`createApp`, `createServer`) and starts it; keep route logic out of it.
+  - `routes/` — one `register*Routes(app, deps)` module per area (`rooms`, `voice`, `chat`, `media`, `natmap`). Wrap async handlers with `handle()` from `lib/http.js`.
+  - `presence.js` — `/ws/presence` online list and chat; `stores.js` — JSON file stores; `lib/` — validation and small helpers.
+  - `auth.js`, `room-access.js`, `config.js` — accounts/publish grants/admin API, room permissions, runtime config.
+- `test/` contains backend and config tests (`app.test.js`, `config.test.js`, `connection-stats.test.js`).
+- `Dockerfile` and root `docker-compose.yaml` build and run from source. `deploy/` is the standalone deployment bundle: its own `docker-compose.yaml` (prebuilt image), `srs/` and `livekit/` config templates, `nginx/` templates (`single-server`, `public-proxy`, `home-server-20080`), and `natmap/` router-side notify scripts.
+- `desktop/danmu-overlay/` is the Windows (WPF) danmu overlay client.
+- `docs/` stores AI-generated documents, plans, and previews, organized by purpose in subfolders (e.g. `docs/previews/<topic>/`). Put new AI output there rather than outside the project.
 - `dist/`, `node_modules/`, and runtime `.data/` content are generated and should not be edited or committed.
 
 ## Build, Test, and Development Commands
 
-Use Node.js 18 or newer and install exact dependencies with `npm ci`.
+Use Node.js 20.19 or newer and install exact dependencies with `npm ci`.
 
 - `npm run dev` starts the API on port 21080 and Vite on port 5173 with live reload.
+- `npm run dev:remote` starts only Vite and proxies every backend route to the live site (`https://srs.drivod.top`), so you work with real accounts and rooms. Any other origin can be set with `VITE_BACKEND_ORIGIN`. This touches production data, so take care with admin actions.
 - `npm run build` creates the production client in `dist/`.
 - `npm test` builds first, then runs all tests with `node --test`.
+- `npm run lint` runs ESLint (`lint:fix` to auto-fix); `npm run format` / `format:check` run Prettier. CI runs lint, format check and tests.
 - `npm run check` performs a syntax check of `server/app.js`.
 - `npm start` serves the built application through the production backend.
 
 ## Coding Style & Naming Conventions
 
-Use two-space indentation. Frontend modules omit semicolons; the CommonJS server and tests use semicolons and `'use strict'`. Name Vue components in PascalCase (`PublishView.vue`), composables with a `use` prefix (`useWhepPlayer.js`), variables/functions in camelCase, and constants in UPPER_SNAKE_CASE. No formatter or linter is configured, so preserve nearby style and keep diffs focused.
+Prettier (`.prettierrc.json`) and ESLint (`eslint.config.mjs`) are the source of truth: two-space indentation, single quotes, trailing commas, 120-column lines. Frontend modules omit semicolons; the CommonJS server and tests use semicolons and `'use strict'`.
+
+- Vue: `<script setup>` only, block order script → template → style. Use `defineModel` for `v-model`, `useId()` for form ids, and Reka UI primitives (through `components/ui/`) for dialogs, menus, tabs and switches so focus and keyboard handling stay accessible.
+- Naming: components in PascalCase (`PublishView.vue`, `UiButton.vue`), composables with a `use` prefix, variables/functions in camelCase, constants in UPPER_SNAKE_CASE.
+- User-facing text and code comments are in Chinese; keep comments short and explain why, not what.
+- Use the theme tokens (`text-muted`, `bg-pink-50`, `t-mint`…) instead of raw colors, and respect `prefers-reduced-motion` for new animations.
 
 ## Testing Guidelines
 

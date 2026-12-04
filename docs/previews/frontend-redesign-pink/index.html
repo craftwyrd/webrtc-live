@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>预览（淡粉版）· 直播大厅</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+.hero { --lace-color: #FFE9F2; position: relative; margin-top: 30px; padding: 44px 48px 52px; display: flex; align-items: center; justify-content: space-between; gap: 28px; flex-wrap: wrap; background: linear-gradient(135deg, #FFE9F2 0%, #FFF4F8 50%, #F5EEFF 100%); border-radius: 36px 36px 0 0; outline: 2px dashed var(--stitch); outline-offset: -12px; }
+.hero h1 { margin: 0; font-size: clamp(34px, 4.6vw, 52px); line-height: 1.3; }
+.hero p { margin: 14px 0 0; color: var(--muted); font-size: 15px; line-height: 1.9; }
+.mascot { position: relative; width: 220px; flex: none; }
+.sign { position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%) rotate(-4deg); padding: 10px 18px; background: #fff; border: 2px solid var(--pink-200); border-radius: 18px; text-align: center; box-shadow: var(--shadow); white-space: nowrap; }
+.sign strong { font-family: var(--font-display); font-size: 30px; color: var(--pink-text); line-height: 1; }
+.sign span { font-size: 13px; color: var(--muted); font-weight: 700; }
+.section-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 26px; }
+.tools { margin: 44px 0 22px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 30px 24px; }
+.room { display: block; padding: 10px; transition: transform .25s cubic-bezier(.3,1.6,.6,1), box-shadow .2s; }
+.room:hover { transform: translateY(-6px) rotate(-1deg); box-shadow: var(--shadow-lg); }
+.room:nth-child(even):hover { transform: translateY(-6px) rotate(1deg); }
+.cover { position: relative; aspect-ratio: 16 / 9; display: grid; place-items: center; overflow: hidden; border-radius: 20px; }
+.cover::before { content: ''; position: absolute; inset: 0; opacity: .5; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 36 36'%3E%3Cpath d='M9 13s-3-1.9-3.9-3.8C4.5 7.9 5.3 6 6.8 6c.9 0 1.5.5 2.2 1.3C9.7 6.5 10.3 6 11.2 6c1.5 0 2.3 1.9 1.7 3.2C12 11.1 9 13 9 13z' fill='white' fill-opacity='.8'/%3E%3C/svg%3E"); }
+.cover .mono { position: relative; display: grid; place-items: center; width: 104px; height: 104px; border-radius: 50%; background: #fff; font-family: var(--font-display); font-size: 52px; outline: 3px dashed currentColor; outline-offset: -10px; box-shadow: 0 6px 16px rgba(0,0,0,.06); }
+.cover .tl { position: absolute; top: 12px; left: 12px; } .cover .tr { position: absolute; top: 12px; right: 12px; } .cover .bl { position: absolute; bottom: 12px; left: 12px; }
+.chip-w { background: rgba(255,255,255,.92); color: var(--ink); }
+.room-info { display: flex; gap: 12px; align-items: center; padding: 14px 8px 6px; }
+.room-info h3 { margin: 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room-info p { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+.offline { display: flex; gap: 14px; align-items: center; padding: 16px 18px; border-radius: 24px; transition: transform .2s; }
+.offline:hover { transform: translateY(-3px); }
+.offline .ico { flex: none; display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%; font-family: var(--font-display); font-size: 24px; border: 3px solid #fff; box-shadow: 0 3px 8px rgba(245,122,174,.18); }
+.cta { position: relative; margin-top: 54px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding: 32px 38px; background: linear-gradient(120deg, #FFE0EE, #F1E8FF); border-radius: 32px; border: 2px solid #fff; box-shadow: var(--shadow); outline: 2px dashed var(--stitch); outline-offset: -10px; }
+.empty { grid-column: 1 / -1; padding: 48px; text-align: center; border: 2px dashed var(--pink-300); border-radius: 28px; color: var(--muted); background: rgba(255,255,255,.7); }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="index.html">
+      <span class="brand-mark"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.8 4.2 7.3C19.5 16.4 12 21 12 21z"/></svg></span>
+      樱花放映室
+    </a>
+    <nav class="nav" aria-label="主导航">
+      <a class="on" href="index.html">直播大厅</a>
+      <a href="publish.html">我的直播间</a>
+    </nav>
+    <div class="right">
+      <a class="btn btn-candy" href="publish.html">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="3"/></svg>我要开播
+      </a>
+      <button class="user-chip" type="button" aria-label="账号菜单"><span class="avatar ears t-lilac">满</span>小满</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap" style="padding-bottom: 56px">
+  <section class="hero lace">
+    <svg class="sticker float" style="--r: -16deg; top: 22px; left: 52%; width: 58px; color: #FFB5D2" viewBox="0 0 64 40" aria-hidden="true"><path fill="currentColor" d="M32 20c-6-10-20-18-26-12s4 22 26 12zm0 0c6-10 20-18 26-12s-4 22-26 12z"/><circle cx="32" cy="20" r="5" fill="#F57AAE"/><path fill="currentColor" d="M29 23l-7 15 6-2 3 4 1-17zm6 0l7 15-6-2-3 4-1-17z"/></svg>
+    <svg class="sticker twinkle" style="top: 34px; right: 36px; width: 24px; color: #FFD66B" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c.6 4.6 2.4 7.4 10 10-7.6 2.6-9.4 5.4-10 10-.6-4.6-2.4-7.4-10-10 7.6-2.6 9.4-5.4 10-10z"/></svg>
+    <svg class="sticker twinkle" style="bottom: 40px; left: 46%; width: 16px; color: #C9B3FF; animation-delay: .7s" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c.6 4.6 2.4 7.4 10 10-7.6 2.6-9.4 5.4-10 10-.6-4.6-2.4-7.4-10-10 7.6-2.6 9.4-5.4 10-10z"/></svg>
+    <svg class="sticker twinkle" style="top: 28px; left: 28px; width: 14px; color: #FF95BF; animation-delay: 1.2s" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.8 4.2 7.3C19.5 16.4 12 21 12 21z"/></svg>
+    <div style="position: relative; max-width: 580px">
+      <span class="pill" style="background: #fff; color: var(--pink-text); border: 2px solid var(--pink-200)">晚上好呀，小满 <span class="kao">(｡•ᴗ•｡)♡</span></span>
+      <h1 class="sticker-text" style="margin-top: 18px">今晚想和谁<br>一起看直播呢？</h1>
+      <p>挑一间亮着小灯的房间坐下来吧～<br>公开房间不用登录，私密房间凭邀请入座。</p>
+    </div>
+    <div class="mascot float" style="--r: 0deg; animation-duration: 5s" aria-label="3 个房间正在直播">
+      <svg viewBox="0 0 220 190" width="220" aria-hidden="true">
+        <path d="M48 70 L58 18 L96 50 Z" fill="#FFE6F0" stroke="#FFB5D2" stroke-width="4" stroke-linejoin="round"/>
+        <path d="M172 70 L162 18 L124 50 Z" fill="#FFE6F0" stroke="#FFB5D2" stroke-width="4" stroke-linejoin="round"/>
+        <path d="M60 52 L64 32 L80 46 Z" fill="#FFB5D2"/><path d="M160 52 L156 32 L140 46 Z" fill="#FFB5D2"/>
+        <ellipse cx="110" cy="100" rx="76" ry="64" fill="#fff" stroke="#FFB5D2" stroke-width="4"/>
+        <path d="M150 42c6-8 20-10 22 0s-12 12-22 0z" fill="#FF95BF"/><path d="M150 42c-4-10 6-20 14-14s-6 14-14 14z" fill="#FF95BF"/><circle cx="152" cy="42" r="5" fill="#F57AAE"/>
+        <ellipse cx="82" cy="98" rx="7" ry="9" fill="#6B3A55"/><ellipse cx="138" cy="98" rx="7" ry="9" fill="#6B3A55"/>
+        <circle cx="85" cy="94" r="2.6" fill="#fff"/><circle cx="141" cy="94" r="2.6" fill="#fff"/>
+        <ellipse cx="68" cy="118" rx="12" ry="7" fill="#FFC2DB" opacity=".8"/><ellipse cx="152" cy="118" rx="12" ry="7" fill="#FFC2DB" opacity=".8"/>
+        <path d="M100 114 q5 6 10 0 q5 6 10 0" fill="none" stroke="#6B3A55" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <div class="sign"><strong>3</strong> <span>间正在直播哦</span></div>
+    </div>
+  </section>
+
+  <div class="tools">
+    <h2 class="section-title sticker-text"><svg width="26" height="26" viewBox="0 0 24 24" style="color: #FF95BF" aria-hidden="true"><path fill="currentColor" d="M12 2c.6 4.6 2.4 7.4 10 10-7.6 2.6-9.4 5.4-10 10-.6-4.6-2.4-7.4-10-10 7.6-2.6 9.4-5.4 10-10z"/></svg>正在直播</h2>
+    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center">
+      <div class="seg" role="group" aria-label="筛选">
+        <button type="button" class="on" data-f="all">全部</button>
+        <button type="button" data-f="public">公开</button>
+        <button type="button" data-f="invited">我被邀请的</button>
+      </div>
+      <label class="search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <input id="search" type="search" aria-label="搜索直播间或主播" placeholder="找房间，或找主播～">
+      </label>
+    </div>
+  </div>
+
+  <section id="live" class="grid" aria-label="正在直播"></section>
+
+  <section id="offline-wrap" style="margin-top: 52px">
+    <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+      <h2 class="section-title sticker-text" style="font-size: 24px">常驻小房间</h2>
+      <span style="font-size: 13px; color: var(--muted)">主播在休息中 · 开播后会出现在上面 <span class="kao">(˘ω˘)zzZ</span></span>
+    </div>
+    <div id="offline" class="grid" style="margin-top: 18px; gap: 16px"></div>
+  </section>
+
+  <section class="cta">
+    <svg class="sticker float" style="--r: 10deg; top: -22px; right: 28%; width: 50px; color: #C9B3FF" viewBox="0 0 64 40" aria-hidden="true"><path fill="currentColor" d="M32 20c-6-10-20-18-26-12s4 22 26 12zm0 0c6-10 20-18 26-12s-4 22-26 12z"/><circle cx="32" cy="20" r="5" fill="#9A7BE0"/></svg>
+    <div>
+      <h2 class="sticker-text" style="margin: 0; font-size: 26px">也想拥有自己的小房间吗？</h2>
+      <p style="margin: 8px 0 0; font-size: 14px; color: var(--muted)">登录后申请直播间，管理员批准就能开播啦。浏览器直接推流，也支持 OBS。<span class="kao">٩(ˊᗜˋ*)و</span></p>
+    </div>
+    <a class="btn btn-candy" href="publish.html">申请直播间</a>
+  </section>
+
+  <footer style="margin-top: 30px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted)">
+    <span>樱花放映室 ♡</span><span>列表每 15 秒自动刷新</span>
+  </footer>
+</main>
+
+<script src="fx.js"></script>
+<script>
+const HEART = '<svg class="beat" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.8 4.2 7.3C19.5 16.4 12 21 12 21z"/></svg>'
+const LOCK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="3"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
+const EYE = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>'
+const live = [
+  { title: '周五电影夜：一起看老片', host: '阿澄', initial: '澄', viewers: 23, dur: '已播 1:12', tag: '常驻直播间', priv: false, theme: 't-pink', tape: '' },
+  { title: '深夜写代码陪伴', host: 'Kiri', initial: 'K', viewers: 8, dur: '已播 0:41', tag: '本场直播', priv: false, theme: 't-sky', tape: 'tape-lilac' },
+  { title: '周末联机 · 朋友局', host: '小满', initial: '满', viewers: 4, dur: '已播 2:05', tag: '常驻直播间', priv: true, theme: 't-lilac', tape: '' },
+]
+const offline = [
+  { title: '午后读书会', host: '七七', initial: '七', desc: '每周日下午，一起安静读书', theme: 't-butter' },
+  { title: '修图与调色', host: 'Leo', initial: 'L', desc: '主播还没有填写简介', theme: 't-mint' },
+  { title: '吉他练习室', host: '阿澄', initial: '澄', desc: '练琴直播，欢迎点歌', theme: 't-peach' },
+]
+let filter = 'all'
+function render() {
+  const q = document.getElementById('search').value.trim().toLowerCase()
+  const match = (r) => !q || `${r.title}${r.host}`.toLowerCase().includes(q)
+  const list = live.filter((r) => match(r) && (filter === 'all' || (filter === 'invited') === r.priv))
+  document.getElementById('live').innerHTML = list.length ? list.map((r) => `
+    <a class="card stitch tape ${r.tape} room" href="watch.html">
+      <div class="cover ${r.theme}">
+        <span class="mono">${r.initial}</span>
+        <span class="pill live-pill tl">${HEART}LIVE</span>
+        ${r.priv ? `<span class="pill chip-w tr">${LOCK}私密 · 已受邀</span>` : ''}
+        <span class="pill chip-w bl">${EYE}${r.viewers} 人在看 · ${r.dur}</span>
+      </div>
+      <div class="room-info">
+        <span class="avatar ${r.theme}">${r.initial}</span>
+        <div style="min-width: 0"><h3>${r.title}</h3><p>${r.host} · ${r.tag}</p></div>
+      </div>
+    </a>`).join('') : '<div class="empty"><div class="display" style="font-size: 22px; color: var(--pink-text)">这里空空的呢</div><p style="margin: 6px 0 0">换个关键词试试吧 <span class="kao">(｡•́︿•̀｡)</span></p></div>'
+  const off = filter === 'all' ? offline.filter(match) : []
+  document.getElementById('offline-wrap').style.display = off.length ? '' : 'none'
+  document.getElementById('offline').innerHTML = off.map((r) => `
+    <a class="card offline" href="watch.html">
+      <span class="ico ${r.theme}">${r.initial}</span>
+      <div style="min-width: 0; flex: 1">
+        <h3 style="margin: 0; font-size: 15px">${r.title}</h3>
+        <p style="margin: 4px 0 0; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">${r.host} · ${r.desc}</p>
+      </div>
+      <span class="pill" style="background: var(--pink-50); color: var(--muted)">休息中</span>
+    </a>`).join('')
+}
+document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
+  filter = b.dataset.f
+  document.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b))
+  render()
+}))
+document.getElementById('search').addEventListener('input', render)
+render()
+</script>
+</body>
+</html>
