@@ -69,6 +69,9 @@ function readConfig(environment = process.env) {
       text('NATMAP_STATE_FILE') ||
       stateFile('SRS_NATMAP_STATE_FILE', 'srs-natmap.json'),
     LIVEKIT_NATMAP_STATE_FILE: stateFile('LIVEKIT_NATMAP_STATE_FILE', 'livekit-natmap.json'),
+    // 账号、授权、直播间资料等业务数据
+    DATABASE_FILE: stateFile('DATABASE_FILE', 'webrtc-live.db'),
+    // 旧版本的 JSON 数据文件：仅在数据库首次创建时导入一次
     VOICE_MODERATION_STATE_FILE: stateFile('VOICE_MODERATION_STATE_FILE', 'voice-moderation.json'),
     ROOMS_STATE_FILE: stateFile('ROOMS_STATE_FILE', 'rooms.json'),
     AUTH_STATE_FILE: stateFile('AUTH_STATE_FILE', 'auth.json'),

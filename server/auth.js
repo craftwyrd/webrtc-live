@@ -1,9 +1,8 @@
 'use strict';
 
-const fs = require('node:fs/promises');
-const path = require('node:path');
 const { randomBytes, randomUUID, createHash } = require('node:crypto');
 const express = require('express');
+const { AuthStore, ticketActive } = require('./auth-store');
 const { installRoomAccess } = require('./room-access');
 
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -16,8 +15,6 @@ const publicUser = ({ id, username, role }) => ({ id, username, role });
 const active = (grant) =>
   grant?.status === 'approved' && (!grant.expiresAt || Date.parse(grant.expiresAt) > Date.now());
 const roomId = (app, stream) => `${app}/${stream}`;
-const ticketActive = (ticket) =>
-  Boolean(ticket && ((ticket.kind === 'obs' && ticket.expiresAt === null) || ticket.expiresAt > Date.now()));
 
 function srsRtcQuery(url) {
   // SRS reads eip without URL-decoding it. Keep only address delimiters literal;
@@ -35,90 +32,8 @@ function segment(value) {
   return value;
 }
 
-// All mutations are serialized and atomically persisted. Run one Node instance per state file.
-class AuthStore {
-  constructor(config) {
-    this.filename = config.AUTH_STATE_FILE;
-    this.ready = this.initialize(config);
-    this.queue = this.ready.catch(() => {});
-  }
-
-  async initialize(config) {
-    try {
-      this.state = JSON.parse(await fs.readFile(this.filename, 'utf8'));
-      if (
-        this.state.version !== 1 ||
-        !Array.isArray(this.state.users) ||
-        !Array.isArray(this.state.grants) ||
-        !Array.isArray(this.state.sessions) ||
-        !Array.isArray(this.state.tickets) ||
-        !Array.isArray(this.state.audit) ||
-        !this.state.roomAccess ||
-        !this.state.publishers
-      ) {
-        throw new Error('Invalid auth state file');
-      }
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      this.state = {
-        version: 1,
-        users: [],
-        sessions: [],
-        grants: [],
-        tickets: [],
-        audit: [],
-        roomAccess: {},
-        publishers: {},
-      };
-    }
-    if (config.ADMIN_USERNAME && !this.state.users.some((user) => user.role === 'admin')) {
-      if (this.state.users.some((user) => user.username === config.ADMIN_USERNAME)) {
-        throw new Error('ADMIN_USERNAME belongs to an existing user; choose a different bootstrap account');
-      }
-      this.state.users.push({
-        id: randomUUID(),
-        username: config.ADMIN_USERNAME,
-        role: 'admin',
-        password: config.ADMIN_PASSWORD,
-        createdAt: new Date().toISOString(),
-      });
-      await this.persist(this.state);
-    }
-  }
-
-  async persist(state) {
-    await fs.mkdir(path.dirname(this.filename), { recursive: true });
-    const temporary = `${this.filename}.${randomUUID()}.tmp`;
-    await fs.writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-    await fs.rename(temporary, this.filename);
-  }
-
-  async read() {
-    await this.ready;
-    await this.queue;
-    return this.state;
-  }
-
-  change(operation) {
-    const task = this.queue.then(async () => {
-      await this.ready;
-      const state = structuredClone(this.state);
-      state.sessions = state.sessions.filter((item) => item.expiresAt > Date.now());
-      state.tickets = state.tickets.filter(ticketActive);
-      const result = await operation(state);
-      state.audit = state.audit.slice(-1000);
-      await this.persist(state);
-      this.state = state;
-      return result;
-    });
-    // A failed operation must not poison later writes, but initialization failures stay fatal.
-    this.queue = task.catch(() => {});
-    return task;
-  }
-}
-
-function installAuth(app, config) {
-  const store = new AuthStore(config);
+function installAuth(app, config, db) {
+  const store = new AuthStore(db, config);
   const json = express.json({ limit: '8kb' });
   const attempts = new Map();
   const wrap = (handler) => async (request, response, next) => {
@@ -483,6 +398,26 @@ function installAuth(app, config) {
             }),
         })),
       });
+    }),
+  );
+  // 管理员查看账号密码：不放在用户列表里，单独请求，并记入审计日志
+  app.get(
+    '/api/admin/users/:id/password',
+    requireAdmin,
+    wrap(async (request, response) => {
+      const password = await store.change((state) => {
+        actor(state, request, true);
+        const user = state.users.find((entry) => entry.id === request.params.id);
+        if (!user) throw fail(404, '账号不存在');
+        state.audit.push({
+          action: 'view_password',
+          userId: user.id,
+          actor: request.account.id,
+          at: new Date().toISOString(),
+        });
+        return user.password;
+      });
+      response.json({ password });
     }),
   );
   app.patch(

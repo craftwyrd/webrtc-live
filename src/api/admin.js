@@ -24,6 +24,12 @@ export async function fetchUsers() {
   return result.users || []
 }
 
+/** 单独读取某个账号的密码（每次查看都会记入审计日志） */
+export async function fetchUserPassword(id) {
+  const result = await request(`/api/admin/users/${path(id)}/password`, { session: true })
+  return result.password
+}
+
 /** @param {{ password?: string, disabled?: boolean }} changes */
 export function updateUser(id, changes) {
   return request(`/api/admin/users/${path(id)}`, { method: 'PATCH', body: changes })

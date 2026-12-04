@@ -13,6 +13,7 @@ test('uses local defaults and supports a custom API port', () => {
   assert.equal(config.PORT, 22080);
   assert.equal(config.SRS_API_ORIGIN, 'http://127.0.0.1:1985');
   assert.equal(config.SRS_STATIC_MAPPING, null);
+  assert.match(config.DATABASE_FILE, /[\\/]\.data[\\/]webrtc-live\.db$/);
   assert.match(config.ROOMS_STATE_FILE, /[\\/]\.data[\\/]rooms\.json$/);
 });
 

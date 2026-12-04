@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { KeyRound, RefreshCw, Search, ShieldCheck } from '@lucide/vue'
+import { Eye, KeyRound, RefreshCw, Search, ShieldCheck } from '@lucide/vue'
 import { fetchUsers, updateUser } from '@/api/admin'
 import { loadAuth, useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
@@ -14,6 +14,7 @@ import UiConfirm from '@/components/ui/UiConfirm.vue'
 import UiEmpty from '@/components/ui/UiEmpty.vue'
 import UiSegmented from '@/components/ui/UiSegmented.vue'
 import ResetPasswordDialog from './ResetPasswordDialog.vue'
+import ViewPasswordDialog from './ViewPasswordDialog.vue'
 
 const emit = defineEmits(['count'])
 
@@ -51,6 +52,10 @@ const filteredUsers = computed(() => {
 const passwordOpen = computed({
   get: () => dialog.value === 'password',
   set: (open) => (dialog.value = open ? 'password' : ''),
+})
+const viewPasswordOpen = computed({
+  get: () => dialog.value === 'view-password',
+  set: (open) => (dialog.value = open ? 'view-password' : ''),
 })
 const disableOpen = computed({
   get: () => dialog.value === 'disable',
@@ -185,7 +190,10 @@ onMounted(refresh)
           <p v-else class="text-muted">{{ user.role === 'admin' ? '管理员可直接开播' : '尚未申请直播间' }}</p>
         </div>
 
-        <div class="ml-auto flex gap-2">
+        <div class="ml-auto flex flex-wrap gap-2">
+          <UiButton size="sm" variant="ghost" @click="open('view-password', user)">
+            <Eye class="size-4" aria-hidden="true" />查看密码
+          </UiButton>
           <UiButton size="sm" variant="ghost" :disabled="Boolean(busyId)" @click="open('password', user)">
             <KeyRound class="size-4" aria-hidden="true" />重置密码
           </UiButton>
@@ -217,6 +225,7 @@ onMounted(refresh)
       显示 {{ filteredUsers.length }} 个账户，共 {{ users.length }} 个
     </footer>
 
+    <ViewPasswordDialog v-model:open="viewPasswordOpen" :user="target" />
     <ResetPasswordDialog v-model:open="passwordOpen" :user="target" :submit="resetPassword" />
     <UiConfirm
       v-model:open="disableOpen"

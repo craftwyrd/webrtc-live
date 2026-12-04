@@ -3,7 +3,7 @@ FROM node:22-alpine AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN apk add --no-cache python3 make g++ && npm ci
 
 COPY index.html vite.config.js ./
 COPY src ./src
@@ -16,6 +16,7 @@ ENV NODE_ENV=production \
     PORT=21080 \
     SRS_NATMAP_STATE_FILE=/var/lib/webrtc-live/srs-natmap.json \
     LIVEKIT_NATMAP_STATE_FILE=/var/lib/webrtc-live/livekit-natmap.json \
+    DATABASE_FILE=/var/lib/webrtc-live/webrtc-live.db \
     VOICE_MODERATION_STATE_FILE=/var/lib/webrtc-live/voice-moderation.json \
     ROOMS_STATE_FILE=/var/lib/webrtc-live/rooms.json \
     AUTH_STATE_FILE=/var/lib/webrtc-live/auth.json \
@@ -26,7 +27,11 @@ ENV NODE_ENV=production \
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+# better-sqlite3 优先下载预编译包；下载失败时用临时安装的编译工具从源码构建
+RUN apk add --no-cache --virtual .build-deps python3 make g++ \
+    && npm ci --omit=dev \
+    && apk del .build-deps \
+    && npm cache clean --force
 
 COPY --chown=node:node server ./server
 COPY --from=build --chown=node:node /app/dist ./dist

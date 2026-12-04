@@ -5,6 +5,8 @@ const path = require('node:path');
 const express = require('express');
 const { readConfig } = require('./config');
 const { installAuth } = require('./auth');
+const { openDatabase } = require('./db');
+const { importLegacyJson } = require('./db/legacy-import');
 const { log, logError } = require('./lib/log');
 const { validateMapping } = require('./lib/natmap');
 const { validateRoom } = require('./lib/rooms');
@@ -41,8 +43,12 @@ function createApp(config = readConfig()) {
     });
   });
 
+  const db = openDatabase(config.DATABASE_FILE);
+  importLegacyJson(db, config, log);
+  app.locals.db = db;
+
   // 账号、推流授权与观看权限（/api/auth、/api/publish、/api/admin 等）
-  const auth = installAuth(app, config);
+  const auth = installAuth(app, config, db);
   app.locals.auth = auth;
   app.use((request, response, next) => {
     auth.ready.then(() => next(), next);
@@ -53,12 +59,8 @@ function createApp(config = readConfig()) {
     srsStore: new NatMapStore(config.SRS_NATMAP_STATE_FILE),
     liveKitStore: new NatMapStore(config.LIVEKIT_NATMAP_STATE_FILE),
   });
-  registerRoomRoutes(app, { auth, roomStore: new RoomStore(config.ROOMS_STATE_FILE) });
-  registerVoiceRoutes(app, {
-    auth,
-    config,
-    moderationStore: new VoiceModerationStore(config.VOICE_MODERATION_STATE_FILE),
-  });
+  registerRoomRoutes(app, { auth, roomStore: new RoomStore(db) });
+  registerVoiceRoutes(app, { auth, config, moderationStore: new VoiceModerationStore(db) });
   registerChatRoutes(app, { config });
   registerMediaRoutes(app, { auth, config });
 
@@ -122,7 +124,10 @@ function createServer(config) {
     app.locals.auth.enforceExpiry().catch((error) => logError('Publish authorization enforcement:', error.message));
   }, EXPIRY_CHECK_INTERVAL);
   expiryTimer.unref();
-  server.on('close', () => clearInterval(expiryTimer));
+  server.on('close', () => {
+    clearInterval(expiryTimer);
+    app.locals.db.close();
+  });
 
   attachPresence(server, app.locals.auth);
   return server;

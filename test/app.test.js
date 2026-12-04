@@ -7,10 +7,30 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { once } = require('node:events');
+const Database = require('better-sqlite3');
 const WebSocket = require('ws');
 const { readConfig } = require('../server/config');
 
 const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'webrtc-live-test-'));
+
+/** 只读打开测试数据库，取出断言需要的数据；raw 为全部表内容，用于检查敏感信息是否落盘 */
+function readDatabase(file) {
+  const db = new Database(file, { readonly: true });
+  try {
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+    return {
+      users: db.prepare('SELECT id, username, password, role FROM users').all(),
+      tickets: db.prepare('SELECT kind, room_id AS roomId, user_id AS userId FROM tickets').all(),
+      audit: db
+        .prepare('SELECT detail FROM audit_log ORDER BY id')
+        .all()
+        .map((row) => JSON.parse(row.detail)),
+      raw: JSON.stringify(tables.map(({ name }) => db.prepare(`SELECT * FROM "${name}"`).all())),
+    };
+  } finally {
+    db.close();
+  }
+}
 const requests = [];
 let liveStreams = [];
 let liveClients = [];
@@ -80,6 +100,7 @@ test.before(async () => {
   process.env.LIVEKIT_NATMAP_STATE_FILE = path.join(testRoot, 'livekit-natmap.json');
   process.env.ROOMS_STATE_FILE = path.join(testRoot, 'rooms.json');
   process.env.AUTH_STATE_FILE = path.join(testRoot, 'auth.json');
+  process.env.DATABASE_FILE = path.join(testRoot, 'app.db');
   process.env.ADMIN_USERNAME = 'test_admin';
   process.env.ADMIN_PASSWORD = 'test-admin-password-123';
   process.env.AUTH_COOKIE_SECURE = 'false';
@@ -243,7 +264,7 @@ test('persists room metadata by app and stream', async () => {
   const list = await fetch(`${baseUrl}/api/rooms`);
   assert.equal(list.status, 200);
   assert.equal((await list.json()).rooms[0].id, 'live/alice');
-  assert.equal(fs.existsSync(path.join(testRoot, 'rooms.json')), true);
+  assert.match(readDatabase(path.join(testRoot, 'app.db')).raw, /Alice 的游戏夜/);
 });
 
 test('scopes signed voice tokens to the requested live room across web and desktop participants', async () => {
@@ -251,8 +272,7 @@ test('scopes signed voice tokens to the requested live room across web and deskt
   const { TokenVerifier } = require('livekit-server-sdk');
   const config = readConfig({
     ...process.env,
-    AUTH_STATE_FILE: path.join(testRoot, 'voice-auth.json'),
-    VOICE_MODERATION_STATE_FILE: path.join(testRoot, 'voice-moderation.json'),
+    DATABASE_FILE: path.join(testRoot, 'voice.db'),
     LIVEKIT_PUBLIC_URL: 'wss://voice.example.test',
     LIVEKIT_API_KEY: 'test-voice-key',
     LIVEKIT_API_SECRET: 'test-voice-secret-for-room-isolation',
@@ -797,7 +817,7 @@ test('protects sessions and admin mutations against forgery and cross-site reque
   const response = await api('/api/auth/logout', user, 'POST');
   assert.equal(response.status, 200);
   assert.equal((await api('/api/publish/requests', user)).status, 401);
-  const stored = fs.readFileSync(path.join(testRoot, 'auth.json'), 'utf8');
+  const stored = readDatabase(path.join(testRoot, 'app.db')).raw;
   assert.ok(!stored.includes(user.cookie.split('=')[1]));
 });
 
@@ -817,8 +837,8 @@ test('accepts 8–128 character registration passwords and rejects invalid lengt
 
 test('persists plaintext account passwords and authenticates them after restart without exposing them', async () => {
   const { createServer } = require('../server/app');
-  const filename = path.join(testRoot, 'plaintext-auth.json');
-  const config = readConfig({ ...process.env, AUTH_STATE_FILE: filename });
+  const filename = path.join(testRoot, 'plaintext.db');
+  const config = readConfig({ ...process.env, DATABASE_FILE: filename });
   let server = createServer(config);
   await listen(server);
   const password = ' literal:中文-password ';
@@ -834,7 +854,7 @@ test('persists plaintext account passwords and authenticates them after restart 
     const registeredUser = (await registered.json()).user;
     assert.deepEqual(Object.keys(registeredUser).sort(), ['id', 'role', 'username']);
     assert.equal(registeredUser.role, 'user');
-    const state = JSON.parse(fs.readFileSync(filename, 'utf8'));
+    const state = readDatabase(filename);
     assert.equal(state.users.find((user) => user.username === 'plain_user').password, password);
     assert.equal(state.users.find((user) => user.role === 'admin').password, config.ADMIN_PASSWORD);
     await close(server);
@@ -856,6 +876,143 @@ test('persists plaintext account passwords and authenticates them after restart 
     });
     assert.equal(adminLogin.status, 200, 'restart must not overwrite the saved administrator password');
     assert.equal((await adminLogin.json()).user.role, 'admin');
+  } finally {
+    await close(server);
+  }
+});
+
+test('lets administrators reveal an account password on demand and audits each reveal', async () => {
+  const user = await account('register', 'reveal_user', 'reveal-password-123');
+  const route = `/api/admin/users/${user.user.id}/password`;
+  const list = await (await api('/api/admin/users', admin)).text();
+  assert.ok(!list.includes('reveal-password-123'), 'the user list never carries passwords');
+  assert.equal((await api(route, null)).status, 401);
+  assert.equal((await api(route, user)).status, 403);
+  assert.equal((await api('/api/admin/users/missing-user/password', admin)).status, 404);
+  const revealed = await api(route, admin);
+  assert.equal(revealed.status, 200);
+  assert.equal(revealed.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await revealed.json(), { password: 'reveal-password-123' });
+  const audit = readDatabase(path.join(testRoot, 'app.db')).audit.filter(
+    (entry) => entry.action === 'view_password' && entry.userId === user.user.id,
+  );
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].actor, admin.user.id);
+  assert.ok(!JSON.stringify(audit).includes('reveal-password-123'));
+});
+
+test('imports legacy JSON state into a new database once and leaves the files untouched', async () => {
+  const { createServer } = require('../server/app');
+  const directory = fs.mkdtempSync(path.join(testRoot, 'legacy-'));
+  const authFile = path.join(directory, 'auth.json');
+  const roomsFile = path.join(directory, 'rooms.json');
+  const legacyAuth = {
+    version: 1,
+    users: [
+      {
+        id: 'legacy-admin',
+        username: 'legacy_admin',
+        password: 'legacy-admin-pass',
+        role: 'admin',
+        createdAt: '2025-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'legacy-user',
+        username: 'legacy_user',
+        password: 'legacy-user-pass',
+        role: 'user',
+        createdAt: '2025-01-02T00:00:00.000Z',
+      },
+    ],
+    sessions: [],
+    grants: [
+      {
+        id: 'legacy-grant',
+        roomId: 'live/legacy_user',
+        app: 'live',
+        stream: 'legacy_user',
+        userId: 'legacy-user',
+        reason: '旧数据',
+        status: 'approved',
+        mode: 'permanent',
+        expiresAt: null,
+        note: '',
+        revision: 'legacy-revision',
+        requestedAt: '2025-01-03T00:00:00.000Z',
+      },
+    ],
+    tickets: [],
+    audit: [{ action: 'approved', grantId: 'legacy-grant', actor: 'legacy-admin', at: '2025-01-03T00:00:00.000Z' }],
+    roomAccess: {
+      'live/legacy_user': {
+        visibility: 'private',
+        allowedUserIds: ['legacy-admin'],
+        ownerId: 'legacy-user',
+        revision: 'r1',
+      },
+    },
+    publishers: {},
+  };
+  const legacyRooms = {
+    version: 1,
+    rooms: {
+      'live/legacy_user': {
+        id: 'live/legacy_user',
+        app: 'live',
+        stream: 'legacy_user',
+        title: '旧房间',
+        description: '从 JSON 导入',
+        category: '游戏',
+        capacity: 8,
+        host: { id: 'host:live/legacy_user', name: '旧主播', avatar: '旧', color: 'sky' },
+        updatedAt: '2025-01-04T00:00:00.000Z',
+      },
+    },
+  };
+  fs.writeFileSync(authFile, JSON.stringify(legacyAuth));
+  fs.writeFileSync(roomsFile, JSON.stringify(legacyRooms));
+  const config = readConfig({
+    ...process.env,
+    DATABASE_FILE: path.join(directory, 'app.db'),
+    AUTH_STATE_FILE: authFile,
+    ROOMS_STATE_FILE: roomsFile,
+  });
+  let server = createServer(config);
+  await listen(server);
+  const origin = () => `http://127.0.0.1:${server.address().port}`;
+  const login = async (username, password) => {
+    const response = await fetch(`${origin()}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    assert.equal(response.status, 200);
+    return { ...(await response.json()), cookie: response.headers.get('set-cookie').split(';')[0] };
+  };
+  try {
+    const owner = await login('legacy_user', 'legacy-user-pass');
+    const requests = await (
+      await fetch(`${origin()}/api/publish/requests`, { headers: { Cookie: owner.cookie } })
+    ).json();
+    assert.deepEqual(
+      requests.requests.map((grant) => [grant.id, grant.effectiveStatus]),
+      [['legacy-grant', 'approved']],
+    );
+    const room = await (
+      await fetch(`${origin()}/api/rooms/live/legacy_user`, { headers: { Cookie: owner.cookie } })
+    ).json();
+    assert.equal(room.title, '旧房间');
+    assert.equal(room.visibility, 'private');
+    assert.equal((await fetch(`${origin()}/api/rooms/live/legacy_user`)).status, 401);
+    assert.equal(readDatabase(config.DATABASE_FILE).audit[0].grantId, 'legacy-grant');
+
+    // 导入只发生一次：之后修改 JSON 文件不影响数据库
+    await close(server);
+    fs.writeFileSync(authFile, JSON.stringify({ ...legacyAuth, users: [] }));
+    server = createServer(config);
+    await listen(server);
+    await login('legacy_admin', 'legacy-admin-pass');
+    assert.ok(fs.existsSync(roomsFile), 'legacy files are kept for rollback');
   } finally {
     await close(server);
   }
@@ -1590,7 +1747,7 @@ test('validates admin password resets and revokes sessions, publishing credentia
   assert.equal(liveClients.length, 0);
   assert.equal((await api('/api/watch/access?app=live&stream=private_owner', renewed)).status, 401);
   assert.equal((await api('/api/auth/login', null, 'POST', { username: 'private_viewer', password })).status, 403);
-  const stored = JSON.parse(fs.readFileSync(path.join(testRoot, 'auth.json'), 'utf8'));
+  const stored = readDatabase(path.join(testRoot, 'app.db'));
   assert.equal(stored.users.find((user) => user.id === renewed.user.id).password, password);
 });
 
@@ -1728,7 +1885,7 @@ test('reuses permanent administrator OBS credentials across sessions and restart
   await fixture.restart();
   const signedIn = await fixture.account('login', 'test_admin', 'test-admin-password-123');
   assert.deepEqual(await fixture.credential(signedIn, 'admin_obs'), rotated);
-  const stored = JSON.parse(fs.readFileSync(fixture.stateFile, 'utf8'));
+  const stored = readDatabase(fixture.stateFile);
   assert.equal(stored.tickets.filter((item) => item.kind === 'obs' && item.roomId === 'live/admin_obs').length, 1);
   const audit = JSON.stringify(stored.audit);
   assert.ok(!audit.includes(original.token) && !audit.includes(rotated.token));
@@ -1772,7 +1929,7 @@ test('keeps ordinary permanent OBS credentials for 30 days without sliding renew
   const renewed = await fixture.credential(signedIn, 'obs_month');
   assert.notEqual(renewed.token, original.token);
   assert.equal(Date.parse(renewed.expiresAt), now + 30 * 86400000);
-  const stored = JSON.parse(fs.readFileSync(fixture.stateFile, 'utf8'));
+  const stored = readDatabase(fixture.stateFile);
   assert.equal(stored.tickets.filter((item) => item.kind === 'obs' && item.userId === user.user.id).length, 1);
 });
 
@@ -1967,7 +2124,7 @@ test('changes only the signed-in account password and revokes old sessions and m
     (await (await fixture.send('/api/publish/requests', renewed)).json()).requests.map((item) => item.id),
     [grant.id],
   );
-  const state = JSON.parse(fs.readFileSync(fixture.stateFile, 'utf8'));
+  const state = readDatabase(fixture.stateFile);
   const audit = state.audit.find((item) => item.action === 'change_password');
   assert.equal(audit.actor, user.user.id);
   assert.ok(!JSON.stringify(audit).includes('changed8'));
@@ -2019,8 +2176,8 @@ test('rate limits current-password guesses without changing the account password
 
 async function obsFixture(t) {
   const { createServer } = require('../server/app');
-  const stateFile = path.join(fs.mkdtempSync(path.join(testRoot, 'obs-')), 'auth.json');
-  const config = readConfig({ ...process.env, AUTH_STATE_FILE: stateFile });
+  const stateFile = path.join(fs.mkdtempSync(path.join(testRoot, 'obs-')), 'app.db');
+  const config = readConfig({ ...process.env, DATABASE_FILE: stateFile });
   let server = createServer(config);
   await listen(server);
   t.after(() => close(server));

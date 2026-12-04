@@ -66,4 +66,4 @@ function validateRoom(payload, routeApp, routeStream) {
   };
 }
 
-module.exports = { ROOM_COLORS, roomKey, isRoomColor, defaultRoom, validateRoomSegment, validateRoom };
+module.exports = { ROOM_COLORS, roomKey, isRoomColor, hostProfile, defaultRoom, validateRoomSegment, validateRoom };

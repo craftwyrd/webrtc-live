@@ -1,9 +1,12 @@
 'use strict';
 
 const { readJsonFile, writeJsonFile } = require('./lib/json-file');
-const { roomKey } = require('./lib/rooms');
+const { hostProfile, roomKey } = require('./lib/rooms');
 
-/** 路由器上报的最新 NATMap 映射 */
+/**
+ * 路由器上报的最新 NATMap 映射。
+ * 只是会被覆盖的临时状态（也方便在主机上直接查看），所以仍然保存为 JSON 文件。
+ */
 class NatMapStore {
   constructor(stateFile) {
     this.stateFile = stateFile;
@@ -18,73 +21,79 @@ class NatMapStore {
   }
 }
 
-/** 直播间资料：写入串行执行，避免并发保存互相覆盖 */
+/** 直播间资料 */
 class RoomStore {
-  constructor(stateFile) {
-    this.stateFile = stateFile;
-    this.queue = Promise.resolve();
-  }
-
-  async readAll() {
-    const state = await readJsonFile(this.stateFile);
-    return state && typeof state.rooms === 'object' ? state : { version: 1, rooms: {} };
+  constructor(db) {
+    this.statements = {
+      list: db.prepare('SELECT * FROM rooms ORDER BY updated_at DESC'),
+      read: db.prepare('SELECT * FROM rooms WHERE id = ?'),
+      write: db.prepare(
+        `INSERT INTO rooms (id, app, stream, title, description, category, capacity, host_name, host_color, updated_at)
+         VALUES (@id, @app, @stream, @title, @description, @category, @capacity, @hostName, @hostColor, @updatedAt)
+         ON CONFLICT (id) DO UPDATE SET
+           title = excluded.title, description = excluded.description, category = excluded.category,
+           capacity = excluded.capacity, host_name = excluded.host_name, host_color = excluded.host_color,
+           updated_at = excluded.updated_at`,
+      ),
+    };
   }
 
   async list() {
-    const state = await this.readAll();
-    return Object.values(state.rooms)
-      .map((room) => ({ ...room, configured: true }))
-      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    return this.statements.list.all().map(toRoom);
   }
 
   async read(app, stream) {
-    const state = await this.readAll();
-    const room = state.rooms[roomKey(app, stream)];
-    return room ? { ...room, configured: true } : null;
+    const row = this.statements.read.get(roomKey(app, stream));
+    return row ? toRoom(row) : null;
   }
 
-  write(room) {
-    const task = this.queue.then(async () => {
-      const state = await this.readAll();
-      state.rooms[room.id] = room;
-      await writeJsonFile(this.stateFile, state, { pretty: true });
+  async write(room) {
+    this.statements.write.run({
+      id: room.id,
+      app: room.app,
+      stream: room.stream,
+      title: room.title,
+      description: room.description,
+      category: room.category,
+      capacity: room.capacity,
+      hostName: room.host.name,
+      hostColor: room.host.color,
+      updatedAt: room.updatedAt,
     });
-    this.queue = task.catch(() => {});
-    return task;
   }
+}
+
+function toRoom(row) {
+  return {
+    id: row.id,
+    app: row.app,
+    stream: row.stream,
+    title: row.title,
+    description: row.description,
+    category: row.category,
+    capacity: row.capacity,
+    host: hostProfile(row.app, row.stream, row.host_name, row.host_color),
+    updatedAt: row.updated_at,
+    configured: true,
+  };
 }
 
 /** 语音房被房管禁麦的观众 */
 class VoiceModerationStore {
-  constructor(stateFile) {
-    this.stateFile = stateFile;
-    this.queue = Promise.resolve();
-  }
-
-  async readAll() {
-    const state = await readJsonFile(this.stateFile);
-    return state && typeof state.muted === 'object' ? state : { version: 1, muted: {} };
+  constructor(db) {
+    this.statements = {
+      read: db.prepare('SELECT 1 FROM voice_mutes WHERE room_id = ? AND identity = ?'),
+      mute: db.prepare('INSERT OR IGNORE INTO voice_mutes (room_id, identity) VALUES (?, ?)'),
+      unmute: db.prepare('DELETE FROM voice_mutes WHERE room_id = ? AND identity = ?'),
+    };
   }
 
   async isMuted(room, identity) {
-    const state = await this.readAll();
-    return state.muted[room]?.[identity] === true;
+    return Boolean(this.statements.read.get(room, identity));
   }
 
-  setMuted(room, identity, muted) {
-    const task = this.queue.then(async () => {
-      const state = await this.readAll();
-      if (muted) {
-        state.muted[room] ||= {};
-        state.muted[room][identity] = true;
-      } else if (state.muted[room]) {
-        delete state.muted[room][identity];
-        if (Object.keys(state.muted[room]).length === 0) delete state.muted[room];
-      }
-      await writeJsonFile(this.stateFile, state, { pretty: true });
-    });
-    this.queue = task.catch(() => {});
-    return task;
+  async setMuted(room, identity, muted) {
+    (muted ? this.statements.mute : this.statements.unmute).run(room, identity);
   }
 }
 

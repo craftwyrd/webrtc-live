@@ -13,7 +13,9 @@
 - `server/` is the Express and WebSocket backend:
   - `app.js` assembles the app (`createApp`, `createServer`) and starts it; keep route logic out of it.
   - `routes/` — one `register*Routes(app, deps)` module per area (`rooms`, `voice`, `chat`, `media`, `natmap`). Wrap async handlers with `handle()` from `lib/http.js`.
-  - `presence.js` — `/ws/presence` online list and chat; `stores.js` — JSON file stores; `lib/` — validation and small helpers.
+  - `db/` — SQLite (better-sqlite3) connection, numbered SQL migrations in `db/migrations/` (never edit an applied migration; add `002_*.sql`), and the one-time import of legacy JSON state.
+  - `auth-store.js` — keeps the auth state in memory and writes row-level diffs to SQLite in one transaction per `change()`; `stores.js` — room profiles and voice mutes (SQLite) and NATMap mappings (JSON files).
+  - `presence.js` — `/ws/presence` online list and chat; `lib/` — validation and small helpers.
   - `auth.js`, `room-access.js`, `config.js` — accounts/publish grants/admin API, room permissions, runtime config.
 - `test/` contains backend and config tests (`app.test.js`, `config.test.js`, `connection-stats.test.js`).
 - `Dockerfile` and root `docker-compose.yaml` build and run from source. `deploy/` is the standalone deployment bundle: its own `docker-compose.yaml` (prebuilt image), `srs/` and `livekit/` config templates, `nginx/` templates (`single-server`, `public-proxy`, `home-server-20080`), and `natmap/` router-side notify scripts.
