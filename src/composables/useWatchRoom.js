@@ -290,6 +290,12 @@ export function useWatchRoom() {
     return true
   }
 
+  /** 上报播放指标，供管理后台的负载监控查看；连接未就绪时直接跳过 */
+  function sendPlaybackStats(stats) {
+    if (presenceSocket?.readyState !== WebSocket.OPEN) return
+    presenceSocket.send(JSON.stringify({ type: 'playback_stats', ...stats }))
+  }
+
   async function sendImage(image, text = '') {
     if (presenceSocket?.readyState !== WebSocket.OPEN) throw new Error('聊天服务正在连接')
     const payload = await uploadChatImage(image.blob, `chat-image.${imageExtension(image.blob.type)}`)
@@ -337,6 +343,7 @@ export function useWatchRoom() {
     disconnectPresence,
     updateProfile,
     sendMessage,
+    sendPlaybackStats,
     prepareImage: prepareChatImage,
     sendImage,
     clearMessages,

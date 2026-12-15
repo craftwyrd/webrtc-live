@@ -2,7 +2,11 @@ import { computed, ref } from 'vue'
 import { useAppConfig } from '@/composables/useAppConfig'
 import { useNatMap } from '@/composables/useNatMap'
 import { isValidEip } from '@/lib/eip'
+import { formatBitrate } from '@/lib/publish'
 import { buildSourceUrl, DEFAULT_WHEP_PATH, isCurrentSiteHost } from '@/lib/whepUrl'
+
+const QUALITY_STORAGE_KEY = 'craftwyrd-live.playback-quality'
+export const SOURCE_QUALITY = 'source'
 
 /**
  * 观看页的播放源与线路：
@@ -19,6 +23,7 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
   const config = useAppConfig()
   const natmap = useNatMap()
   const ipv6Eip = computed(() => config.srs.ipv6Eip)
+  const tiers = computed(() => (config.transcode.enabled ? config.transcode.tiers : []))
 
   const app = ref(initialApp)
   const stream = ref(initialStream)
@@ -28,6 +33,8 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
   const host = ref('')
   const rawUrl = ref(DEFAULT_WHEP_PATH)
   const line = ref('line1')
+  /** 'source' 为原画，其余为服务端转码档位 id（如 720p30） */
+  const quality = ref(readStoredQuality())
   const starting = ref(false)
   const error = ref('')
   let generation = 0
@@ -39,10 +46,29 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
       protocol: protocol.value,
       host: host.value,
       app: app.value,
-      stream: stream.value,
+      stream: playStream.value,
       eip: eip.value,
-      codec: codec.value,
+      // 转码档位固定为 H.264，避免 HEVC 原流的观众无法播放
+      codec: activeQuality.value === SOURCE_QUALITY ? codec.value : 'h264',
     }),
+  )
+  /** 站点没开转码或档位已下线时回到原画 */
+  const activeQuality = computed(() =>
+    tiers.value.some((tier) => tier.id === quality.value) ? quality.value : SOURCE_QUALITY,
+  )
+  const playStream = computed(() =>
+    activeQuality.value === SOURCE_QUALITY ? stream.value : `${stream.value}-q${activeQuality.value}`,
+  )
+  const qualityOptions = computed(() => [
+    { value: SOURCE_QUALITY, label: '原画', detail: '主播推流画质，延迟最低' },
+    ...tiers.value.map((tier) => ({
+      value: tier.id,
+      label: `${tier.height}P ${tier.fps} 帧`,
+      detail: formatBitrate(tier.bitrate),
+    })),
+  ])
+  const qualityLabel = computed(
+    () => qualityOptions.value.find((option) => option.value === activeQuality.value)?.label || '原画',
   )
   const lineOptions = computed(() => [
     { value: 'line1', label: '默认线路' },
@@ -78,6 +104,17 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
     host.value = ''
     rawUrl.value = DEFAULT_WHEP_PATH
     eip.value = mapping.eip
+    if (player.active.value) await start()
+  }
+
+  /** 切换画质；正在播放时重新拉流 */
+  async function switchQuality(target) {
+    quality.value = target
+    try {
+      window.localStorage.setItem(QUALITY_STORAGE_KEY, target)
+    } catch {
+      // 隐私模式下无法保存，不影响本次播放
+    }
     if (player.active.value) await start()
   }
 
@@ -141,6 +178,10 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
     host,
     rawUrl,
     line,
+    quality: activeQuality,
+    qualityOptions,
+    qualityLabel,
+    switchQuality,
     lineOptions,
     lineLabel,
     sourceUrl,
@@ -156,5 +197,13 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
     applySource,
     setRoom,
     dispose,
+  }
+}
+
+function readStoredQuality() {
+  try {
+    return window.localStorage.getItem(QUALITY_STORAGE_KEY) || SOURCE_QUALITY
+  } catch {
+    return SOURCE_QUALITY
   }
 }

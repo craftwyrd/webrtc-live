@@ -5,6 +5,7 @@ import { ArrowLeft, Eye, EyeOff, Heart } from '@lucide/vue'
 import { useAppConfig } from '@/composables/useAppConfig'
 import { signIn } from '@/composables/useAuth'
 import { burstFrom } from '@/lib/fx'
+import { PASSWORD_HINT, passwordError } from '@/lib/password'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiCard from '@/components/ui/UiCard.vue'
 import UiField from '@/components/ui/UiField.vue'
@@ -36,8 +37,13 @@ const cleanupPending = computed(() => route.query.cleanupPending === '1')
 
 async function submit() {
   if (busy.value) return
-  busy.value = true
   error.value = ''
+  // 登录不校验格式：早期账号可能用过中文密码，仍要能登录
+  if (!isLogin.value) {
+    error.value = passwordError(password.value)
+    if (error.value) return
+  }
+  busy.value = true
   try {
     await signIn(mode.value, username.value, password.value)
     password.value = ''
@@ -101,7 +107,7 @@ async function submit() {
             :aria-describedby="describedby"
           />
         </UiField>
-        <UiField v-slot="{ id, describedby }" label="密码" hint="至少 8 个字符">
+        <UiField v-slot="{ id, describedby }" label="密码" :hint="isLogin ? '' : PASSWORD_HINT">
           <div class="relative">
             <input
               :id="id"

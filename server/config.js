@@ -13,6 +13,14 @@ function parsePort(value, name) {
   return port;
 }
 
+function parseCount(value, name, minimum = 0) {
+  const count = Number(value);
+  if (!Number.isInteger(count) || count < minimum || count > 100000) {
+    throw new Error(`${name} must be an integer between ${minimum} and 100000`);
+  }
+  return count;
+}
+
 function parseEndpoint(value, name) {
   if (!value) return null;
   const match = value.match(/^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/);
@@ -44,6 +52,24 @@ function parseOrigin(value, name) {
   } catch {
     throw new Error(`${name} must be an HTTP(S) origin, for example http://127.0.0.1:1985`);
   }
+}
+
+function parseRtmpOrigin(value, name) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'rtmp:' || url.username || url.password || !['', '/'].includes(url.pathname) || url.search)
+      throw new Error('invalid origin');
+    return `rtmp://${url.host}`;
+  } catch {
+    throw new Error(`${name} must be an RTMP origin, for example rtmp://127.0.0.1:1935`);
+  }
+}
+
+const X264_PRESETS = ['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium'];
+
+function parsePreset(value) {
+  if (!X264_PRESETS.includes(value)) throw new Error(`TRANSCODE_PRESET must be one of ${X264_PRESETS.join(', ')}`);
+  return value;
 }
 
 function readConfig(environment = process.env) {
@@ -79,6 +105,13 @@ function readConfig(environment = process.env) {
     ADMIN_PASSWORD: adminPassword,
     AUTH_COOKIE_SECURE: text('AUTH_COOKIE_SECURE', environment.NODE_ENV === 'production' ? 'true' : 'false') === 'true',
     TRUST_PROXY: text('TRUST_PROXY') || false,
+    // 同一 IP 在时间窗口内最多注册的账号数；0 表示不限制
+    REGISTER_LIMIT_PER_IP: parseCount(text('REGISTER_LIMIT_PER_IP') || '3', 'REGISTER_LIMIT_PER_IP'),
+    REGISTER_LIMIT_WINDOW_HOURS: parseCount(
+      text('REGISTER_LIMIT_WINDOW_HOURS') || '24',
+      'REGISTER_LIMIT_WINDOW_HOURS',
+      1,
+    ),
     UPLOAD_DIR: stateFile('UPLOAD_DIR', 'uploads'),
     SRS_API_ORIGIN: parseOrigin(text('SRS_API_ORIGIN') || 'http://127.0.0.1:1985', 'SRS_API_ORIGIN'),
     SRS_API_TOKEN: text('SRS_API_TOKEN'),
@@ -91,6 +124,12 @@ function readConfig(environment = process.env) {
     LIVEKIT_API_KEY: text('LIVEKIT_API_KEY'),
     LIVEKIT_API_SECRET: text('LIVEKIT_API_SECRET'),
     VOICE_MODERATOR_TOKEN: text('VOICE_MODERATOR_TOKEN'),
+    // 观众可选画质的转码参数；是否开放、开放哪些档位在管理后台设置
+    TRANSCODE_MAX_JOBS: parseCount(text('TRANSCODE_MAX_JOBS') || '3', 'TRANSCODE_MAX_JOBS', 1),
+    TRANSCODE_PRESET: parsePreset(text('TRANSCODE_PRESET') || 'veryfast'),
+    TRANSCODE_IDLE_SECONDS: parseCount(text('TRANSCODE_IDLE_SECONDS') || '60', 'TRANSCODE_IDLE_SECONDS', 10),
+    FFMPEG_PATH: text('FFMPEG_PATH') || 'ffmpeg',
+    SRS_RTMP_ORIGIN: parseRtmpOrigin(text('SRS_RTMP_ORIGIN') || 'rtmp://127.0.0.1:1935', 'SRS_RTMP_ORIGIN'),
   };
 }
 

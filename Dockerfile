@@ -28,6 +28,8 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 # better-sqlite3 优先下载预编译包；下载失败时用临时安装的编译工具从源码构建
+# FFmpeg 用于观众可选画质的按需转码（TRANSCODE_ENABLED=true 时才会用到）
+RUN apk add --no-cache ffmpeg
 RUN apk add --no-cache --virtual .build-deps python3 make g++ \
     && npm ci --omit=dev \
     && apk del .build-deps \

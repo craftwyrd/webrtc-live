@@ -9,10 +9,12 @@ const { openDatabase } = require('./db');
 const { importLegacyJson } = require('./db/legacy-import');
 const { log, logError } = require('./lib/log');
 const { validateMapping } = require('./lib/natmap');
+const { createMonitor } = require('./monitor');
 const { validateRoom } = require('./lib/rooms');
 const { attachPresence } = require('./presence');
 const { registerChatRoutes, describeUploadError } = require('./routes/chat');
 const { registerMediaRoutes } = require('./routes/media');
+const { registerMonitorRoutes } = require('./routes/monitor');
 const { registerNatMapRoutes } = require('./routes/natmap');
 const { registerRoomRoutes } = require('./routes/rooms');
 const { registerVoiceRoutes } = require('./routes/voice');
@@ -40,6 +42,7 @@ function createApp(config = readConfig()) {
     response.set('Cache-Control', 'no-store').json({
       siteName: config.SITE_NAME,
       srs: { directEip: config.SRS_STATIC_MAPPING?.eip || '', ipv6Eip: config.SRS_IPV6_EIP },
+      transcode: publicTranscode(app.locals.auth.transcoder),
     });
   });
 
@@ -50,6 +53,8 @@ function createApp(config = readConfig()) {
   // 账号、推流授权与观看权限（/api/auth、/api/publish、/api/admin 等）
   const auth = installAuth(app, config, db);
   app.locals.auth = auth;
+  const monitor = createMonitor({ transcoder: auth.transcoder });
+  app.locals.monitor = monitor;
   app.use((request, response, next) => {
     auth.ready.then(() => next(), next);
   });
@@ -63,6 +68,7 @@ function createApp(config = readConfig()) {
   registerVoiceRoutes(app, { auth, config, moderationStore: new VoiceModerationStore(db) });
   registerChatRoutes(app, { config });
   registerMediaRoutes(app, { auth, config });
+  registerMonitorRoutes(app, { auth, monitor });
 
   // 前端单页应用
   app.use(express.static(DIST_DIR, { dotfiles: 'deny', fallthrough: true, immutable: true, maxAge: '1h' }));
@@ -80,6 +86,12 @@ function createApp(config = readConfig()) {
   app.use(errorHandler);
 
   return app;
+}
+
+/** 观众可选的画质档位（管理后台开放的部分） */
+function publicTranscode(transcoder) {
+  const tiers = transcoder.openTiers().map(({ id, height, fps, bitrate }) => ({ id, height, fps, bitrate }));
+  return { enabled: tiers.length > 0, tiers };
 }
 
 function securityHeaders(request, response, next) {
@@ -126,10 +138,12 @@ function createServer(config) {
   expiryTimer.unref();
   server.on('close', () => {
     clearInterval(expiryTimer);
+    app.locals.auth.transcoder.close();
+    app.locals.monitor.close();
     app.locals.db.close();
   });
 
-  attachPresence(server, app.locals.auth);
+  attachPresence(server, app.locals.auth, app.locals.monitor);
   return server;
 }
 

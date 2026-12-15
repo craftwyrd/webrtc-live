@@ -15,6 +15,20 @@ export async function fetchActiveStreams() {
   return result.streams || []
 }
 
+/** 负载监控：系统、网络、转码进程与观众播放指标 */
+export function fetchMonitor() {
+  return request('/api/admin/monitor', { session: true })
+}
+
+/** 画质档位开放设置：{ enabled, tiers: [{ id, height, fps, bitrate, enabled }] } */
+export function fetchTranscodeSettings() {
+  return request('/api/admin/transcode', { session: true })
+}
+
+export function saveTranscodeSettings(settings) {
+  return request('/api/admin/transcode', { method: 'PUT', body: settings })
+}
+
 export function kickStream(app, stream) {
   return request('/api/admin/streams/kick', { method: 'POST', body: { app, stream } })
 }

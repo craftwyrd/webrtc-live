@@ -16,7 +16,7 @@ const MAX_IMAGE_DIMENSION = 8192;
  * 观看页的在线名单与聊天：/ws/presence?app=&stream=&connectionId=&role=viewer|observer&userId=&name=&color=
  * observer 只接收消息（例如桌面弹幕客户端），不计入在线名单，也不能发言。
  */
-function attachPresence(server, auth) {
+function attachPresence(server, auth, monitor = null) {
   const rooms = new Map();
   const webSocketServer = new WebSocketServer({ server, path: '/ws/presence', maxPayload: 4096 });
 
@@ -82,6 +82,10 @@ function attachPresence(server, auth) {
         if (sender?.socket !== socket || sender.role === 'observer') return;
 
         const message = JSON.parse(raw.toString());
+        if (message.type === 'playback_stats') {
+          monitor?.report(sender, message);
+          return;
+        }
         if (message.type === 'profile') {
           updateProfile(room, sender, message);
           return;
@@ -101,6 +105,7 @@ function attachPresence(server, auth) {
       const departing = room.connections.get(identity.connectionId);
       if (departing?.socket !== socket) return;
       room.connections.delete(identity.connectionId);
+      monitor?.remove(identity.connectionId);
       if (departing.role === 'viewer' && !hasViewer(room, departing.userId)) {
         broadcast(room, chatPayload(identity.roomId, systemMessage(`${departing.name} 离开了房间`)));
       }

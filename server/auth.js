@@ -4,6 +4,8 @@ const { randomBytes, randomUUID, createHash } = require('node:crypto');
 const express = require('express');
 const { AuthStore, ticketActive } = require('./auth-store');
 const { installRoomAccess } = require('./room-access');
+const { createTranscoder } = require('./transcoder');
+const { audienceOf, parseVariant } = require('./lib/variants');
 
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 const OBS_CREDENTIAL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -15,6 +17,10 @@ const publicUser = ({ id, username, role }) => ({ id, username, role });
 const active = (grant) =>
   grant?.status === 'approved' && (!grant.expiresAt || Date.parse(grant.expiresAt) > Date.now());
 const roomId = (app, stream) => `${app}/${stream}`;
+// 仅允许可见 ASCII 字符和空格：中文等输入法字符换设备后常常输不出来
+const PASSWORD_PATTERN = /^[\x20-\x7E]{8,128}$/;
+const PASSWORD_RULE = '8–128 位，只能包含英文字母、数字、空格和英文符号';
+const validPassword = (value) => typeof value === 'string' && PASSWORD_PATTERN.test(value);
 
 function srsRtcQuery(url) {
   // SRS reads eip without URL-decoding it. Keep only address delimiters literal;
@@ -34,8 +40,14 @@ function segment(value) {
 
 function installAuth(app, config, db) {
   const store = new AuthStore(db, config);
+  const transcoder = createTranscoder(config, { liveStreams, db });
   const json = express.json({ limit: '8kb' });
   const attempts = new Map();
+  const registerLimit = config.REGISTER_LIMIT_PER_IP;
+  const registerWindowMs = config.REGISTER_LIMIT_WINDOW_HOURS * 60 * 60 * 1000;
+  const countRegistrations = db.prepare(
+    "SELECT COUNT(*) AS count FROM audit_log WHERE action = 'register' AND at > ? AND json_extract(detail, '$.ip') = ?",
+  );
   const wrap = (handler) => async (request, response, next) => {
     try {
       await handler(request, response, next);
@@ -179,15 +191,22 @@ function installAuth(app, config, db) {
         .toLowerCase();
       const password = request.body?.password;
       if (!/^[a-z0-9_]{3,32}$/.test(username)) throw fail(400, '账号须为 3–32 位字母、数字或下划线');
-      if (typeof password !== 'string' || password.length < 8 || password.length > 128)
-        throw fail(400, '密码须为 8–128 个字符');
+      if (!validPassword(password)) throw fail(400, `密码须为 ${PASSWORD_RULE}`);
+      const ip = request.ip || '';
       const user = await store.change((state) => {
         if (username === config.ADMIN_USERNAME || state.users.some((item) => item.username === username))
           throw fail(409, '账号已存在');
         if (state.grants.some((grant) => grant.roomId === `live/${username}`))
           throw fail(409, '该账号对应的直播间已被使用，请更换账号');
+        // 在写入队列内计数，并发注册也不会越过上限；记录在审计日志里，重启后依然有效
+        if (registerLimit > 0) {
+          const since = new Date(Date.now() - registerWindowMs).toISOString();
+          if (countRegistrations.get(since, ip).count >= registerLimit)
+            throw fail(429, '该网络注册的账号过多，请稍后再试或联系管理员');
+        }
         const user = { id: randomUUID(), username, password, role: 'user', createdAt: new Date().toISOString() };
         state.users.push(user);
+        state.audit.push({ action: 'register', userId: user.id, actor: user.id, ip, at: user.createdAt });
         return user;
       });
       response.status(201);
@@ -253,8 +272,7 @@ function installAuth(app, config, db) {
       const { currentPassword, newPassword } = request.body || {};
       if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > 128)
         throw fail(400, '请填写当前密码');
-      if (typeof newPassword !== 'string' || newPassword.length < 8 || newPassword.length > 128)
-        throw fail(400, '新密码须为 8–128 个字符');
+      if (!validPassword(newPassword)) throw fail(400, `新密码须为 ${PASSWORD_RULE}`);
       if (Object.keys(request.body).some((key) => !['currentPassword', 'newPassword'].includes(key)))
         throw fail(400, '仅支持修改当前账号的密码');
       await store.change((state) => {
@@ -429,10 +447,10 @@ function installAuth(app, config, db) {
       if (
         (disabled === undefined && password === undefined) ||
         (disabled !== undefined && typeof disabled !== 'boolean') ||
-        (password !== undefined && (typeof password !== 'string' || password.length < 8 || password.length > 128)) ||
+        (password !== undefined && !validPassword(password)) ||
         Object.keys(request.body).some((key) => !['disabled', 'password'].includes(key))
       )
-        throw fail(400, '请设置账号状态，或提供 8–128 个字符的新密码');
+        throw fail(400, `请设置账号状态，或提供新密码（${PASSWORD_RULE}）`);
       const user = await store.change((state) => {
         actor(state, request, true);
         const user = state.users.find((entry) => entry.id === request.params.id);
@@ -509,7 +527,9 @@ function installAuth(app, config, db) {
       await directoryPending;
     }
     const snapshot = directorySnapshot;
-    const current = new Map(snapshot.streams.map((item) => [roomId(item.app, item.name), item]));
+    const current = new Map(
+      snapshot.streams.filter((item) => !parseVariant(item.name)).map((item) => [roomId(item.app, item.name), item]),
+    );
     const state = await store.read();
     // Publishing credentials and approval notes never enter the public directory.
     const rooms = state.grants
@@ -526,7 +546,7 @@ function installAuth(app, config, db) {
           stream: grant.stream,
           permanent: grant.mode === 'permanent',
           live: snapshot.available ? Boolean(stream) : null,
-          viewers: snapshot.available ? Math.max(0, (stream?.clients || 1) - 1) : null,
+          viewers: snapshot.available ? (stream ? audienceOf(snapshot.streams, grant.app, grant.stream) : 0) : null,
         };
       });
     // Include administrator streams into reserved rooms without transferring the room.
@@ -542,7 +562,7 @@ function installAuth(app, config, db) {
           stream: stream.name,
           permanent: false,
           live: true,
-          viewers: Math.max(0, (stream.clients || 1) - 1),
+          viewers: audienceOf(snapshot.streams, stream.app, stream.name),
         });
       }
     }
@@ -750,6 +770,13 @@ function installAuth(app, config, db) {
       const params = new URLSearchParams(String(body.param || '').replace(/^\?/, ''));
       const clientId = body.client_id === undefined ? '' : String(body.client_id);
       if (clientId && !/^[A-Za-z0-9_-]{1,128}$/.test(clientId)) throw fail(403, '推流回调连接无效');
+      // 画质档位流名保留给服务端转码使用
+      if (parseVariant(body.stream)) {
+        segment(body.app);
+        if (!transcoder.isInternalToken(params.get('publish_token'))) throw fail(403, '画质档位流只能由服务器推送');
+        response.json({ code: 0 });
+        return;
+      }
       await verifyTicket(params.get('publish_token'), segment(body.app), segment(body.stream), true, clientId);
       response.json({ code: 0 });
     }),
@@ -780,11 +807,12 @@ function installAuth(app, config, db) {
         throw fail(403, '不允许自定义 vhost');
       if (url.searchParams.getAll('app').length !== 1 || url.searchParams.getAll('stream').length !== 1)
         throw fail(400, '房间参数重复');
-      const playToken = await access.issuePlayToken(
-        request,
-        segment(url.searchParams.get('app')),
-        segment(url.searchParams.get('stream')),
-      );
+      const appName = segment(url.searchParams.get('app'));
+      const requested = segment(url.searchParams.get('stream'));
+      const variant = parseVariant(requested);
+      // 画质档位按原直播间校验观看权限，再按需启动转码
+      const playToken = await access.issuePlayToken(request, appName, variant ? segment(variant.base) : requested);
+      if (variant) await transcoder.ensure(appName, variant.base, variant.tier);
       url.searchParams.set('play_token', playToken);
       // SRS selects play mode based on the trailing slash in this path.
       request.url = `/whep/${srsRtcQuery(url)}`;
@@ -801,6 +829,7 @@ function installAuth(app, config, db) {
     const stream = segment(url.searchParams.get('stream'));
     if (url.searchParams.getAll('app').length !== 1 || url.searchParams.getAll('stream').length !== 1)
       throw fail(400, '房间参数重复');
+    if (parseVariant(stream)) throw fail(400, '流名不能以 -q<画质> 结尾，这是画质档位的保留名');
     const token = request.get('Authorization')?.replace(/^Bearer /, '') || url.searchParams.get('publish_token');
     const permit = await verifyTicket(token, appName, stream);
     // SRS logs query parameters. Forward only a single-use, short-lived hook ticket.
@@ -834,20 +863,22 @@ function installAuth(app, config, db) {
       const streams = await liveStreams();
       const state = await store.read();
       response.json({
-        streams: streams.map((item) => {
-          const id = roomId(item.app, item.name);
-          const grant = state.grants.find((entry) => entry.roomId === id);
-          return {
-            id: item.id,
-            roomId: id,
-            app: item.app,
-            stream: item.name,
-            clients: Math.max(0, (item.clients || 1) - 1),
-            visibility: access.policy(state, id).visibility,
-            kbps: item.kbps?.recv_30s || 0,
-            grant: grant ? describe(grant, state) : null,
-          };
-        }),
+        streams: streams
+          .filter((item) => !parseVariant(item.name))
+          .map((item) => {
+            const id = roomId(item.app, item.name);
+            const grant = state.grants.find((entry) => entry.roomId === id);
+            return {
+              id: item.id,
+              roomId: id,
+              app: item.app,
+              stream: item.name,
+              clients: audienceOf(streams, item.app, item.name),
+              visibility: access.policy(state, id).visibility,
+              kbps: item.kbps?.recv_30s || 0,
+              grant: grant ? describe(grant, state) : null,
+            };
+          }),
       });
     }),
   );
@@ -889,6 +920,8 @@ function installAuth(app, config, db) {
     try {
       const streams = await liveStreams();
       for (const stream of streams) {
+        // 转码流随原流结束，由转码模块管理
+        if (parseVariant(stream.name)) continue;
         // Re-read after network awaits so a concurrent approval is respected.
         const grant = (await store.read()).grants.find((item) => item.roomId === roomId(stream.app, stream.name));
         const state = await store.read();
@@ -927,8 +960,11 @@ function installAuth(app, config, db) {
     active,
     srsRequest,
     liveStreams,
+    transcoder,
   });
   return {
+    transcoder,
+    srsRequest,
     requireUser,
     requireAdmin,
     requireRoomEditor,

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from 'reka-ui'
 import {
   Check,
+  Gauge,
   Heart,
   LoaderCircle,
   Maximize,
@@ -218,6 +219,16 @@ async function changeLine(value) {
   }
 }
 
+async function changeQuality(value) {
+  if (value === playback.quality.value) return
+  const live = player.active.value
+  if (live && value !== 'source') toast('正在准备这个画质，首次切换需要几秒钟')
+  await playback.switchQuality(value)
+  if (!live) return
+  if (playback.error.value) toast.error(playback.error.value)
+  else toast.success(`已切换到${playback.qualityLabel.value}`)
+}
+
 defineExpose({ exitAllFullscreen })
 </script>
 
@@ -383,6 +394,27 @@ defineExpose({ exitAllFullscreen })
         <button type="button" class="player-pill" :aria-pressed="danmuEnabled" @click="danmuEnabled = !danmuEnabled">
           弹幕 {{ danmuEnabled ? '开' : '关' }}
         </button>
+
+        <UiMenu v-if="playback.qualityOptions.value.length > 1" side="top" align="end">
+          <template #trigger>
+            <button type="button" class="player-pill" aria-label="切换画质">
+              <Gauge class="size-3.5" aria-hidden="true" />{{ playback.qualityLabel.value }}
+            </button>
+          </template>
+          <DropdownMenuRadioGroup :model-value="playback.quality.value" @update:model-value="changeQuality">
+            <DropdownMenuRadioItem
+              v-for="option in playback.qualityOptions.value"
+              :key="option.value"
+              :value="option.value"
+              :disabled="playback.isConnecting.value"
+              class="flex min-h-10 cursor-pointer items-center gap-2.5 rounded-2xl px-3.5 text-sm outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-pink-50 data-[highlighted]:text-pink-ink data-[state=checked]:font-bold data-[state=checked]:text-pink-ink"
+            >
+              <Check :class="['size-4', playback.quality.value !== option.value && 'invisible']" aria-hidden="true" />
+              <span class="flex-1">{{ option.label }}</span>
+              <small class="font-normal text-muted">{{ option.detail }}</small>
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </UiMenu>
 
         <UiMenu side="top" align="end">
           <template #trigger>

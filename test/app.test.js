@@ -150,7 +150,61 @@ test('returns only public runtime configuration', async () => {
   const response = await fetch(`${baseUrl}/api/config`);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(await response.json(), { siteName: 'Test Live', srs: { directEip: '', ipv6Eip: '' } });
+  assert.deepEqual(await response.json(), {
+    siteName: 'Test Live',
+    srs: { directEip: '', ipv6Eip: '' },
+    transcode: { enabled: false, tiers: [] },
+  });
+});
+
+test('lets administrators choose which quality tiers viewers can select', async (t) => {
+  const user = await account('register', 'tier_viewer');
+  assert.equal((await api('/api/admin/transcode')).status, 401);
+  assert.equal((await api('/api/admin/transcode', user)).status, 403);
+  assert.equal((await api('/api/admin/transcode', user, 'PUT', { enabled: true, tiers: [] })).status, 403);
+
+  const initial = await (await api('/api/admin/transcode', admin)).json();
+  assert.equal(initial.enabled, false);
+  assert.equal(initial.tiers.length, 6);
+  t.after(() => api('/api/admin/transcode', admin, 'PUT', { enabled: false, tiers: [] }));
+
+  const invalid = await api('/api/admin/transcode', admin, 'PUT', {
+    enabled: true,
+    tiers: [{ id: '720p30', bitrate: 1 }],
+  });
+  assert.equal(invalid.status, 400);
+
+  const saved = await api('/api/admin/transcode', admin, 'PUT', {
+    enabled: true,
+    tiers: initial.tiers.map((tier) => ({ id: tier.id, enabled: tier.id === '720p30', bitrate: 2800 })),
+  });
+  assert.equal(saved.status, 200);
+  const config = await (await fetch(`${baseUrl}/api/config`)).json();
+  assert.deepEqual(config.transcode, {
+    enabled: true,
+    tiers: [{ id: '720p30', height: 720, fps: 30, bitrate: 2800 }],
+  });
+
+  // 未开放的档位不能拉流
+  const closed = await whep('live', 'someone-q1080p60');
+  assert.equal(closed.status, 404);
+  assert.match((await closed.json()).error, /档位未开放/);
+});
+
+test('reserves quality variant stream names for the server transcoder', async () => {
+  // 没有内部令牌时，任何人都不能推画质档位流
+  const variant = await hook('forged-token', 'someone-q720p30');
+  assert.equal(variant.status, 403);
+  assert.match((await variant.json()).error, /只能由服务器推送/);
+  // 未开启转码时，请求画质档位直接返回 404，不会转发给 SRS
+  const before = requests.length;
+  const response = await whep('live', 'someone-q720p30');
+  assert.equal(response.status, 404);
+  assert.match((await response.json()).error, /未开放画质选择/);
+  assert.equal(
+    requests.slice(before).some((item) => item.url.startsWith('/rtc/')),
+    false,
+  );
 });
 
 test('reports missing NATMap state and rejects unauthenticated callbacks including the legacy route', async () => {
@@ -191,6 +245,7 @@ test('serves fixed media endpoints without NATMap and ignores stale mapping file
       assert.deepEqual(publicConfig, {
         siteName: 'Test Live',
         srs: { directEip: endpoint, ipv6Eip: '[2001:db8::20]:8003' },
+        transcode: { enabled: false, tiers: [] },
       });
     } finally {
       await close(server);
@@ -822,7 +877,14 @@ test('protects sessions and admin mutations against forgery and cross-site reque
 });
 
 test('accepts 8–128 character registration passwords and rejects invalid lengths', async () => {
-  for (const password of ['short12', 'x'.repeat(129), 12345678]) {
+  for (const password of [
+    'short12',
+    'x'.repeat(129),
+    12345678,
+    '中文密码12345678',
+    'ｆｕｌｌｗｉｄｔｈ',
+    'tab\tpassword',
+  ]) {
     const response = await api('/api/auth/register', null, 'POST', { username: 'password_length_user', password });
     assert.equal(response.status, 400);
   }
@@ -835,13 +897,71 @@ test('accepts 8–128 character registration passwords and rejects invalid lengt
   }
 });
 
+test('limits registrations per IP across restarts while legacy non-ASCII passwords still log in', async () => {
+  const { createServer } = require('../server/app');
+  const filename = path.join(fs.mkdtempSync(path.join(testRoot, 'register-limit-')), 'app.db');
+  const config = readConfig({ ...process.env, DATABASE_FILE: filename, REGISTER_LIMIT_PER_IP: '2' });
+  let server = createServer(config);
+  await listen(server);
+  const send = (route, body, ip) =>
+    fetch(`http://127.0.0.1:${server.address().port}${route}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip },
+      body: JSON.stringify(body),
+    });
+  const register = (username, ip) => send('/api/auth/register', { username, password: 'limit-password-1' }, ip);
+  try {
+    assert.equal((await register('limit_a', '203.0.113.50')).status, 201);
+    assert.equal((await register('limit_a', '203.0.113.50')).status, 409, 'failed attempts do not count');
+    assert.equal((await register('limit_b', '203.0.113.50')).status, 201);
+    const limited = await register('limit_c', '203.0.113.50');
+    assert.equal(limited.status, 429);
+    assert.match((await limited.json()).error || '', /注册/);
+    assert.equal((await register('limit_d', '203.0.113.51')).status, 201, 'other visitors can still register');
+    await close(server);
+    server = createServer(config);
+    await listen(server);
+    assert.equal((await register('limit_e', '203.0.113.50')).status, 429, 'the limit survives a restart');
+    const audit = readDatabase(filename).audit.filter((entry) => entry.action === 'register');
+    assert.deepEqual(
+      audit.map((entry) => entry.ip),
+      ['203.0.113.50', '203.0.113.50', '203.0.113.51'],
+    );
+
+    // 早期注册的中文密码账号：登录与改密时的当前密码不受新格式限制
+    const db = new Database(filename);
+    db.prepare("UPDATE users SET password = '中文旧密码123' WHERE username = 'limit_d'").run();
+    db.close();
+    await close(server);
+    server = createServer(config);
+    await listen(server);
+    const loggedIn = await send('/api/auth/login', { username: 'limit_d', password: '中文旧密码123' }, '203.0.113.52');
+    assert.equal(loggedIn.status, 200);
+    const { csrf } = await loggedIn.json();
+    const change = (newPassword) =>
+      fetch(`http://127.0.0.1:${server.address().port}/api/auth/password`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrf,
+          Cookie: loggedIn.headers.get('set-cookie').split(';')[0],
+        },
+        body: JSON.stringify({ currentPassword: '中文旧密码123', newPassword }),
+      });
+    assert.equal((await change('新的中文密码abc')).status, 400);
+    assert.equal((await change('ascii-password-2')).status, 200);
+  } finally {
+    await close(server);
+  }
+});
+
 test('persists plaintext account passwords and authenticates them after restart without exposing them', async () => {
   const { createServer } = require('../server/app');
   const filename = path.join(testRoot, 'plaintext.db');
   const config = readConfig({ ...process.env, DATABASE_FILE: filename });
   let server = createServer(config);
   await listen(server);
-  const password = ' literal:中文-password ';
+  const password = ' literal:"ascii"-password ';
   const send = (route, body) =>
     fetch(`http://127.0.0.1:${server.address().port}${route}`, {
       method: 'POST',

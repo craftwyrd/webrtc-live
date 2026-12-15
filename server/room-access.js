@@ -1,15 +1,33 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { parseVariant } = require('./lib/variants');
 
 // Account identities come only from the signed-in session, never from viewer display names.
 function installRoomAccess(
   app,
-  { store, session, requireUser, actor, wrap, json, segment, fail, secret, digest, active, srsRequest, liveStreams },
+  {
+    store,
+    session,
+    requireUser,
+    actor,
+    wrap,
+    json,
+    segment,
+    fail,
+    secret,
+    digest,
+    active,
+    srsRequest,
+    liveStreams,
+    transcoder,
+  },
 ) {
   const watchers = new Map();
   const listeners = new Set();
   const roomId = (appName, stream) => `${appName}/${stream}`;
+  // 画质档位流归属于原直播间
+  const baseRoomId = (appName, stream) => roomId(appName, parseVariant(stream)?.base ?? stream);
   const policy = (state, id) => state.roomAccess[id] || { visibility: 'public', allowedUserIds: [] };
   const owner = (state, id) =>
     state.grants.find((grant) => grant.roomId === id)?.userId ||
@@ -168,10 +186,17 @@ function installRoomAccess(
     wrap(async (request, response) => {
       const body = request.body || {};
       if (body.action !== 'on_play' || body.vhost !== '__defaultVhost__') throw fail(403, '观看回调无效');
-      const id = roomId(segment(body.app), segment(body.stream));
+      const stream = segment(body.stream);
+      const id = baseRoomId(segment(body.app), stream);
       const token = new URLSearchParams(String(body.param || '').replace(/^\?/, '')).get('play_token');
       const clientId = String(body.client_id || '');
       if (!token || token.length > 128 || !/^[A-Za-z0-9_-]{1,128}$/.test(clientId)) throw fail(403, '观看凭证无效');
+      // 服务端转码进程拉原流
+      if (!parseVariant(stream) && transcoder.isInternalToken(token)) {
+        watchers.set(clientId, { roomId: id, internal: true });
+        response.json({ code: 0 });
+        return;
+      }
       await store.change((state) => {
         const ticket = state.tickets.find(
           (item) =>
@@ -191,7 +216,7 @@ function installRoomAccess(
     const initial = await store.read();
     if (!watchers.size && !Object.values(initial.roomAccess).some((entry) => entry.visibility === 'private')) return;
     const streams = await liveStreams();
-    const ids = new Map(streams.map((stream) => [stream.id, roomId(stream.app, stream.name)]));
+    const ids = new Map(streams.map((stream) => [stream.id, baseRoomId(stream.app, stream.name)]));
     const clients = [];
     for (let start = 0; ; start += 100) {
       const body = await srsRequest(`/api/v1/clients/?start=${start}&count=100`);
@@ -209,8 +234,9 @@ function installRoomAccess(
       )
         continue;
       const observedId =
-        ids.get(client.stream) || (client.app && client.stream ? roomId(client.app, client.stream) : null);
+        ids.get(client.stream) || (client.app && client.stream ? baseRoomId(client.app, client.stream) : null);
       const recorded = watchers.get(String(client.id));
+      if (recorded?.internal) continue;
       const watcher = !observedId || recorded?.roomId === observedId ? recorded : null;
       const id = observedId || watcher?.roomId;
       if (!id || (onlyRoom && id !== onlyRoom)) continue;

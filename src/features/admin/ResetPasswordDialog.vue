@@ -1,6 +1,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { Eye, EyeOff } from '@lucide/vue'
+import { PASSWORD_HINT, passwordError } from '@/lib/password'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiField from '@/components/ui/UiField.vue'
@@ -26,12 +27,9 @@ watch(open, (isOpen) => {
 
 async function save() {
   if (saving.value) return
-  if (password.value.length < 8 || password.value.length > 128) {
-    error.value = '新密码需要 8–128 个字符'
-    return
-  }
+  error.value = passwordError(password.value)
+  if (error.value) return
   saving.value = true
-  error.value = ''
   try {
     await props.submit(props.user, { password: password.value })
     open.value = false
@@ -52,7 +50,7 @@ async function save() {
     :persistent="saving"
   >
     <form id="reset-password-form" @submit.prevent="save">
-      <UiField v-slot="{ id, describedby }" label="新密码" hint="8–128 个字符" :error="error">
+      <UiField v-slot="{ id, describedby }" label="新密码" :hint="PASSWORD_HINT" :error="error">
         <div class="relative">
           <input
             :id="id"

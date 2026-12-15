@@ -3,21 +3,20 @@ import { reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Eye, EyeOff, ShieldCheck } from '@lucide/vue'
 import { changePassword, useAuth } from '@/composables/useAuth'
+import { PASSWORD_HINT, PASSWORD_MAX, passwordError } from '@/lib/password'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiField from '@/components/ui/UiField.vue'
 
 const open = defineModel('open', { type: Boolean, default: false })
 
-const PASSWORD_MIN = 8
-const PASSWORD_MAX = 128
 const FIELDS = [
   { key: 'currentPassword', label: '当前密码', autocomplete: 'current-password', placeholder: '正在使用的密码' },
   {
     key: 'newPassword',
     label: '新密码',
     autocomplete: 'new-password',
-    placeholder: `${PASSWORD_MIN}–${PASSWORD_MAX} 个字符`,
+    placeholder: PASSWORD_HINT,
   },
   { key: 'confirmation', label: '确认新密码', autocomplete: 'new-password', placeholder: '再输入一次新密码' },
 ]
@@ -41,8 +40,9 @@ watch(open, (isOpen) => {
 function validate() {
   for (const key of Object.keys(errors)) delete errors[key]
   if (!values.currentPassword || values.currentPassword.length > PASSWORD_MAX) errors.currentPassword = '请填写当前密码'
-  if (values.newPassword.length < PASSWORD_MIN || values.newPassword.length > PASSWORD_MAX) {
-    errors.newPassword = `新密码需要 ${PASSWORD_MIN}–${PASSWORD_MAX} 个字符`
+  const formatError = passwordError(values.newPassword)
+  if (formatError) {
+    errors.newPassword = formatError
   } else if (values.newPassword === values.currentPassword) {
     errors.newPassword = '新密码要和当前密码不一样哦'
   }

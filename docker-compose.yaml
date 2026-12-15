@@ -14,6 +14,7 @@ services:
       PORT: 21080
       SRS_API_ORIGIN: ${SRS_API_ORIGIN:-http://srs:1985}
       SRS_HTTP_ORIGIN: ${SRS_HTTP_ORIGIN:-http://srs:8080}
+      SRS_RTMP_ORIGIN: ${SRS_RTMP_ORIGIN:-rtmp://srs:1935}
     ports:
       - '${APP_BIND:-127.0.0.1}:${PORT:-21080}:21080'
     volumes:

@@ -20,6 +20,7 @@ import RoomInfoCard from '@/features/watch/RoomInfoCard.vue'
 import SourceDialog from '@/features/watch/SourceDialog.vue'
 import { provideWatchContext } from '@/features/watch/context'
 import { usePlayback } from '@/features/watch/usePlayback'
+import { usePlaybackReport } from '@/features/watch/usePlaybackReport'
 
 const ACCESS_REFRESH_INTERVAL = 10000
 
@@ -36,6 +37,7 @@ const playback = usePlayback(
   routeSegment(route.query.stream, DEFAULT_STREAM),
 )
 provideWatchContext({ room, player, playback, voice })
+usePlaybackReport({ room, player, playback })
 
 const { roomMeta, viewerProfile, onlineUsers, canWatch, accessState, accessError, accessVersion } = room
 const { app, stream, isLive } = playback
