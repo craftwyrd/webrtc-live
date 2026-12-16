@@ -16,10 +16,10 @@
   - `db/` — SQLite (better-sqlite3) connection, numbered SQL migrations in `db/migrations/` (never edit an applied migration; add `002_*.sql`), and the one-time import of legacy JSON state.
   - `auth-store.js` — keeps the auth state in memory and writes row-level diffs to SQLite in one transaction per `change()`; `stores.js` — room profiles and voice mutes (SQLite) and NATMap mappings (JSON files).
   - `presence.js` — `/ws/presence` online list and chat; `lib/` — validation and small helpers.
-  - `auth.js`, `room-access.js`, `config.js` — accounts/publish grants/admin API, room permissions, runtime config.
+  - `auth.js`, `room-access.js`, `overlay-tokens.js`, `config.js` — accounts/publish grants/admin API, room permissions, desktop overlay owner tokens, runtime config.
 - `test/` contains backend and config tests (`app.test.js`, `config.test.js`, `connection-stats.test.js`).
 - `Dockerfile` and root `docker-compose.yaml` build and run from source. `deploy/` is the standalone deployment bundle: its own `docker-compose.yaml` (prebuilt image), `srs/` and `livekit/` config templates, `nginx/` templates (`single-server`, `public-proxy`, `home-server-20080`), and `natmap/` router-side notify scripts.
-- `desktop/danmu-overlay/` is the Windows (WPF) danmu overlay client.
+- `desktop/overlay/` is the streamer desktop overlay (Tauri 2 + Vue 3, Windows): a standalone npm package with its own `package.json`, lint and Prettier config. The root lint, format and Docker build ignore `desktop/`. It reads chat through `/ws/presence` as an observer and authenticates with the owner token from `overlay-tokens.js`; the import link format is shared with `src/lib/overlayLink.js`.
 - `docs/` stores AI-generated documents, plans, and previews, organized by purpose in subfolders (e.g. `docs/previews/<topic>/`). Put new AI output there rather than outside the project.
 - `dist/`, `node_modules/`, and runtime `.data/` content are generated and should not be edited or committed.
 

@@ -1,0 +1,112 @@
+name: Release desktop overlay
+
+# 推送 overlay-v* 标签（如 overlay-v2.0.1）时编译桌面弹幕助手并发布到 GitHub Release；
+# 手动运行只编译并上传构建产物，不发布。与 Docker 镜像的 v* 标签互不触发。
+on:
+  push:
+    tags:
+      - 'overlay-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: overlay-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop/overlay
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check version matches tag
+        id: version
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw -Encoding utf8 | ConvertFrom-Json).version
+          $package = (Get-Content package.json -Raw -Encoding utf8 | ConvertFrom-Json).version
+          $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version = "(.+)"$' | Select-Object -First 1).Matches.Groups[1].Value
+          if ($version -ne $package -or $version -ne $cargo) {
+            throw "版本号不一致：tauri.conf.json=$version package.json=$package Cargo.toml=$cargo"
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "overlay-v$version") {
+            throw "标签 $env:GITHUB_REF_NAME 与版本号 $version 不一致，应为 overlay-v$version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/overlay/package-lock.json
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/overlay/src-tauri -> target
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: |
+          npm run lint
+          npm run format:check
+
+      - name: Build portable exe and installer
+        run: npx tauri build
+
+      - name: Collect release files
+        run: |
+          $out = Join-Path $env:GITHUB_WORKSPACE 'release'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          # 固定文件名，网页上的「最新版」下载链接就不用随版本改
+          Copy-Item src-tauri/target/release/CraftWyrdOverlay.exe "$out/CraftWyrdOverlay.exe"
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw '没有找到 NSIS 安装包' }
+          Copy-Item $setup.FullName "$out/CraftWyrdOverlay-setup.exe"
+          Get-ChildItem $out -File | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content "$out/SHA256SUMS.txt" -Encoding utf8
+          Get-ChildItem $out | Format-Table Name, Length
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CraftWyrdOverlay-${{ steps.version.outputs.version }}
+          path: release/
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: 弹幕助手 v${{ steps.version.outputs.version }}
+          make_latest: true
+          files: |
+            release/CraftWyrdOverlay.exe
+            release/CraftWyrdOverlay-setup.exe
+            release/SHA256SUMS.txt
+          body: |
+            主播桌面弹幕助手（Windows 10/11）。
+
+            | 文件 | 说明 |
+            | --- | --- |
+            | `CraftWyrdOverlay.exe` | 便携版，下载后直接运行（推荐） |
+            | `CraftWyrdOverlay-setup.exe` | 安装版，缺少 WebView2 时会自动安装，带开始菜单快捷方式 |
+
+            使用：先运行一次，然后在网页推流页打开「桌面弹幕助手」，生成导入链接并点「打开弹幕助手」。
+            需要 WebView2 运行时，Windows 11 与更新过的 Windows 10 已自带。

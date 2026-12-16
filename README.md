@@ -22,5 +22,5 @@ docker compose up -d --build
 | `server/` | Express + WebSocket 后端 |
 | `test/` | 后端测试 |
 | `deploy/` | 部署包：compose、SRS / LiveKit / Nginx 配置模板、NATMap 回调脚本 |
-| `desktop/danmu-overlay/` | Windows 弹幕悬浮窗 |
+| `desktop/overlay/` | 主播桌面弹幕助手（Tauri 2 + Vue 3，Windows） |
 | `docs/` | 文档、预览页等资料 |

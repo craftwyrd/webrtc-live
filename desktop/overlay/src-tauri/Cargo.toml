@@ -1,0 +1,31 @@
+[package]
+name = "craftwyrd-overlay"
+version = "2.0.0"
+description = "主播桌面弹幕助手"
+edition = "2021"
+
+[lib]
+name = "overlay_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-deep-link = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-http = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-store = "2"
+tauri-plugin-websocket = "2"
+tauri-plugin-window-state = "2"
+serde_json = "1"
+
+# 体积优先：单个小工具不需要调试信息
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

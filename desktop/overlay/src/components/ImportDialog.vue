@@ -1,0 +1,44 @@
+<script setup>
+import { MessageCircleHeart } from '@lucide/vue'
+
+defineProps({
+  /** { serverUrl, app, stream, siteName } */
+  request: { type: Object, required: true },
+})
+const emit = defineEmits(['confirm', 'cancel'])
+</script>
+
+<template>
+  <div class="absolute inset-0 z-30 grid place-items-center bg-black/55 p-4 animate-fade" @keydown.esc="emit('cancel')">
+    <div
+      class="w-full max-w-[320px] rounded-3xl bg-[#25131f] p-5 text-center shadow-[0_20px_50px_rgb(0_0_0/0.5)] ring-1 ring-pink-300/25 animate-rise"
+      role="alertdialog"
+      aria-labelledby="import-title"
+      aria-describedby="import-detail"
+    >
+      <span class="mx-auto grid size-12 place-items-center rounded-full bg-pink-500/20 text-pink-300">
+        <MessageCircleHeart class="size-6" aria-hidden="true" />
+      </span>
+      <h2 id="import-title" class="mt-3 text-base font-bold">连接到这个直播间？</h2>
+      <dl id="import-detail" class="mt-3 grid gap-1.5 rounded-2xl bg-black/25 p-3 text-left text-xs">
+        <div class="flex gap-2">
+          <dt class="w-9 flex-none text-muted">站点</dt>
+          <dd class="min-w-0 break-all">{{ request.siteName || request.serverUrl }}</dd>
+        </div>
+        <div v-if="request.siteName" class="flex gap-2">
+          <dt class="w-9 flex-none text-muted">地址</dt>
+          <dd class="min-w-0 font-mono break-all">{{ request.serverUrl }}</dd>
+        </div>
+        <div class="flex gap-2">
+          <dt class="w-9 flex-none text-muted">房间</dt>
+          <dd class="min-w-0 font-mono break-all">{{ request.app }}/{{ request.stream }}</dd>
+        </div>
+      </dl>
+      <p class="mt-3 text-[11px] leading-relaxed text-faint">只导入你自己在网页上生成的链接。</p>
+      <div class="mt-4 flex justify-center gap-2">
+        <button type="button" class="pill-btn pill-ghost" @click="emit('cancel')">取消</button>
+        <button type="button" class="pill-btn pill-primary" autofocus @click="emit('confirm')">连接</button>
+      </div>
+    </div>
+  </div>
+</template>

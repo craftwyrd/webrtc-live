@@ -1,0 +1,133 @@
+@import 'tailwindcss';
+
+/* 深色半透明玻璃 + 网页端的粉色主色。背景透明度由设置里的滑块控制（--shell-alpha） */
+@theme {
+  --color-ink: #fff4f9;
+  --color-soft: rgb(255 228 240 / 0.78);
+  --color-muted: rgb(255 214 232 / 0.58);
+  --color-faint: rgb(255 214 232 / 0.36);
+  --color-line: rgb(255 181 210 / 0.16);
+  --color-glass: rgb(255 255 255 / 0.06);
+  --color-glass-strong: rgb(255 255 255 / 0.11);
+
+  --color-pink-200: #ffd1e3;
+  --color-pink-300: #ffb5d2;
+  --color-pink-400: #ff95bf;
+  --color-pink-500: #f57aae;
+  --color-pink-600: #e0639a;
+  --color-pink-ink: #c2457e;
+  --color-mint: #6ee0ab;
+  --color-butter: #ffd36b;
+  --color-danger: #ff6b8b;
+
+  --font-sans: 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'PingFang SC', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', Consolas, monospace;
+
+  --animate-rise: rise 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  --animate-fade: fade 0.16s ease-out;
+  --animate-pulse-ring: pulse-ring 1.6s ease-out infinite;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.98);
+    }
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes pulse-ring {
+    0% {
+      box-shadow: 0 0 0 0 rgb(110 224 171 / 0.55);
+    }
+    100% {
+      box-shadow: 0 0 0 6px rgb(110 224 171 / 0);
+    }
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+    margin: 0;
+    background: transparent;
+    overflow: hidden;
+  }
+  body {
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    cursor: default;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-pink-400);
+    outline-offset: 2px;
+  }
+  input,
+  textarea {
+    user-select: text;
+  }
+}
+
+@layer components {
+  .shell {
+    background:
+      radial-gradient(120% 60% at 0% 0%, rgb(245 122 174 / calc(var(--shell-alpha) * 0.28)), transparent 60%),
+      rgb(24 14 22 / var(--shell-alpha));
+    border: 1px solid rgb(255 181 210 / calc(0.08 + var(--shell-alpha) * 0.22));
+  }
+  /* 锁定后边框跟着背景一起淡掉，背景全透明时窗口完全看不出边界 */
+  .shell.is-locked {
+    border-color: rgb(255 181 210 / calc(var(--shell-alpha) * 0.3));
+  }
+  .icon-btn {
+    @apply grid size-8 flex-none cursor-pointer place-items-center rounded-full text-soft transition-colors duration-150 hover:bg-glass-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .icon-btn-active {
+    @apply bg-pink-500/25 text-pink-200;
+  }
+  .pill-btn {
+    @apply inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-semibold transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .pill-primary {
+    @apply bg-pink-500 text-white shadow-[0_6px_18px_rgb(245_122_174/0.35)] hover:bg-pink-400;
+  }
+  .pill-ghost {
+    @apply bg-glass text-soft ring-1 ring-line hover:bg-glass-strong hover:text-ink;
+  }
+  .pill-danger {
+    @apply bg-danger/15 text-danger ring-1 ring-danger/30 hover:bg-danger/25;
+  }
+  .field {
+    @apply h-9 w-full rounded-xl bg-black/25 px-3 text-[13px] text-ink ring-1 ring-line outline-none placeholder:text-faint focus:ring-2 focus:ring-pink-400/70;
+  }
+  .label {
+    @apply text-xs font-medium text-muted;
+  }
+  .section-title {
+    @apply text-[11px] font-bold tracking-[0.12em] text-pink-300/80;
+  }
+  .text-outline {
+    text-shadow:
+      0 1px 2px rgb(0 0 0 / 0.65),
+      0 0 1px rgb(0 0 0 / 0.5);
+  }
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 181 210 / 0.25) transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
