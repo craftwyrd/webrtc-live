@@ -65,6 +65,19 @@ function parseRtmpOrigin(value, name) {
   }
 }
 
+const DEFAULT_OVERLAY_DOWNLOAD_URL = 'https://github.com/craftwyrd/webrtc-live/releases/latest';
+
+function parseDownloadUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error('OVERLAY_DOWNLOAD_URL must be an http(s) URL');
+  }
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('OVERLAY_DOWNLOAD_URL must be an http(s) URL');
+  return url.toString();
+}
+
 function readConfig(environment = process.env) {
   const text = (name, fallback = '') => String(environment[name] ?? fallback).trim();
   const stateFile = (name, filename) => text(name) || path.join(ROOT_DIR, '.data', filename);
@@ -84,6 +97,8 @@ function readConfig(environment = process.env) {
     HOST: text('HOST') || '0.0.0.0',
     PORT: parsePort(text('PORT') || '21080', 'PORT'),
     SITE_NAME: text('SITE_NAME') || 'WebRTC Live',
+    // 推流页「桌面弹幕助手」的下载地址；国内访问 GitHub 慢时可以换成自己的 CDN
+    OVERLAY_DOWNLOAD_URL: parseDownloadUrl(text('OVERLAY_DOWNLOAD_URL') || DEFAULT_OVERLAY_DOWNLOAD_URL),
     SRS_NATMAP_STATE_FILE:
       text('SRS_NATMAP_STATE_FILE') ||
       text('NATMAP_STATE_FILE') ||

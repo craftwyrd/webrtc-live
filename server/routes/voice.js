@@ -53,16 +53,19 @@ function registerVoiceRoutes(app, { auth, config, moderationStore }) {
     '/api/voice/moderation/microphone',
     express.json({ limit: '8kb' }),
     handle(async (request, response) => {
-      if (!roomService || !VOICE_MODERATOR_TOKEN) {
+      if (!roomService) {
         response.status(503).json({ error: 'LiveKit moderation service is not configured' });
-        return;
-      }
-      if (!matchesToken(request.get('X-Voice-Moderator-Token'), VOICE_MODERATOR_TOKEN)) {
-        response.status(403).json({ error: 'invalid moderator token' });
         return;
       }
       const appName = validateRoomSegment(request.body?.app, 'app');
       const streamName = validateRoomSegment(request.body?.stream, 'stream');
+      // 房主的桌面助手令牌；全站共用的 VOICE_MODERATOR_TOKEN 仅为兼容旧版桌面端保留
+      const legacy =
+        Boolean(VOICE_MODERATOR_TOKEN) && matchesToken(request.get('X-Voice-Moderator-Token'), VOICE_MODERATOR_TOKEN);
+      if (!legacy && !(await auth.overlayModerator(request, appName, streamName))) {
+        response.status(403).json({ error: 'invalid moderator token' });
+        return;
+      }
       const identity = validateVoiceIdentity(request.body?.identity);
       const muted = request.body?.muted;
       if (typeof muted !== 'boolean') throw new Error('muted must be boolean');

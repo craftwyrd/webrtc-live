@@ -4,6 +4,7 @@ const { randomBytes, randomUUID, createHash } = require('node:crypto');
 const express = require('express');
 const { AuthStore, ticketActive } = require('./auth-store');
 const { installRoomAccess } = require('./room-access');
+const { installOverlayTokens } = require('./overlay-tokens');
 const { createTranscoder } = require('./transcoder');
 const { audienceOf, parseVariant } = require('./lib/variants');
 
@@ -985,7 +986,20 @@ function installAuth(app, config, db) {
       enforcing = false;
     }
   }
+  const overlay = installOverlayTokens(app, {
+    store,
+    requireUser,
+    actor,
+    wrap,
+    json,
+    segment,
+    fail,
+    secret,
+    digest,
+    active,
+  });
   const access = installRoomAccess(app, {
+    overlayUser: overlay.overlayUser,
     store,
     session,
     requireUser,
@@ -1011,6 +1025,7 @@ function installAuth(app, config, db) {
     protectRtc,
     enforceExpiry,
     ...access,
+    overlayModerator: overlay.overlayModerator,
     writeRoom(request, writer) {
       return store.change(async (state) => {
         editableRoom(state, request);

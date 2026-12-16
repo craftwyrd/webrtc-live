@@ -1,4 +1,4 @@
-import { request } from './http'
+import { path, request } from './http'
 
 export async function fetchPublishRequests() {
   const result = await request('/api/publish/requests', { session: true })
@@ -15,4 +15,20 @@ export function applyForPublish(reason) {
  */
 export function createPublishCredentials(options) {
   return request('/api/publish/credentials', { method: 'POST', body: options })
+}
+
+/** 桌面弹幕助手令牌：{ tokens: [{ id, label, createdAt }] } */
+export function fetchOverlayTokens(app, stream) {
+  return request(`/api/publish/rooms/${path(app, stream)}/overlay-tokens`, { session: true })
+}
+
+/** 签发新令牌，返回的 token 原文只出现这一次 */
+export function createOverlayToken(app, stream, label) {
+  return request(`/api/publish/rooms/${path(app, stream)}/overlay-tokens`, { method: 'POST', body: { label } })
+}
+
+export function revokeOverlayToken(app, stream, id) {
+  return request(`/api/publish/rooms/${path(app, stream)}/overlay-tokens/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
 }

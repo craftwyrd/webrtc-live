@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { KeyRound, PencilLine, ShieldCheck } from '@lucide/vue'
+import { KeyRound, MessagesSquare, PencilLine, ShieldCheck } from '@lucide/vue'
 import { fetchRoom } from '@/api/rooms'
 import { useAuth } from '@/composables/useAuth'
 import { formatDateTime } from '@/lib/format'
@@ -10,6 +10,7 @@ import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiCard from '@/components/ui/UiCard.vue'
 import ObsDialog from './ObsDialog.vue'
+import OverlayDialog from './OverlayDialog.vue'
 import RoomAccessDialog from './RoomAccessDialog.vue'
 import RoomProfileDialog from './RoomProfileDialog.vue'
 import { usePublishSession } from './usePublishSession'
@@ -61,6 +62,7 @@ function dialogModel(name) {
 const profileOpen = dialogModel('profile')
 const accessOpen = dialogModel('access')
 const obsOpen = dialogModel('obs')
+const overlayOpen = dialogModel('overlay')
 </script>
 
 <template>
@@ -88,6 +90,9 @@ const obsOpen = dialogModel('obs')
       <UiButton variant="soft" @click="dialog = 'obs'">
         <KeyRound class="size-4" aria-hidden="true" />用 OBS 推流
       </UiButton>
+      <UiButton variant="ghost" @click="dialog = 'overlay'">
+        <MessagesSquare class="size-4" aria-hidden="true" />桌面弹幕助手
+      </UiButton>
     </div>
 
     <RoomProfileDialog v-model:open="profileOpen" :target="grant" @saved="room = { ...room, ...$event }" />
@@ -97,5 +102,6 @@ const obsOpen = dialogModel('obs')
       @saved="room = { ...room, visibility: $event.visibility }"
     />
     <ObsDialog v-model:open="obsOpen" :grant="grant" :is-admin="session.isAdmin.value" />
+    <OverlayDialog v-model:open="overlayOpen" :grant="grant" />
   </UiCard>
 </template>

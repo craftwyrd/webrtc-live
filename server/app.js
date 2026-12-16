@@ -41,6 +41,7 @@ function createApp(config = readConfig()) {
   app.get('/api/config', (request, response) => {
     response.set('Cache-Control', 'no-store').json({
       siteName: config.SITE_NAME,
+      overlayDownloadUrl: config.OVERLAY_DOWNLOAD_URL,
       srs: { directEip: config.SRS_STATIC_MAPPING?.eip || '', ipv6Eip: config.SRS_IPV6_EIP },
       transcode: publicTranscode(app.locals.auth.transcoder),
     });

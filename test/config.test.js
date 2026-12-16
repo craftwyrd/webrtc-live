@@ -62,6 +62,17 @@ test('rejects invalid endpoints, ports, and SRS origins at startup', () => {
   assert.throws(() => readConfig({ SRS_HTTP_ORIGIN: 'http://user:secret@example.com' }), /SRS_HTTP_ORIGIN/);
 });
 
+test('defaults the desktop overlay download to GitHub releases and accepts a custom http(s) URL', () => {
+  assert.equal(readConfig({}).OVERLAY_DOWNLOAD_URL, 'https://github.com/craftwyrd/webrtc-live/releases/latest');
+  assert.equal(
+    readConfig({ OVERLAY_DOWNLOAD_URL: 'https://cdn.example.com/CraftWyrdOverlay.exe' }).OVERLAY_DOWNLOAD_URL,
+    'https://cdn.example.com/CraftWyrdOverlay.exe',
+  );
+  for (const value of ['ftp://cdn.example.com/a.exe', 'not a url', 'javascript:alert(1)']) {
+    assert.throws(() => readConfig({ OVERLAY_DOWNLOAD_URL: value }), /OVERLAY_DOWNLOAD_URL/);
+  }
+});
+
 test('loads the application root .env and preserves explicit process environment values', () => {
   const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'webrtc-env-test-'));
   const fixtureServer = path.join(fixtureRoot, 'server');

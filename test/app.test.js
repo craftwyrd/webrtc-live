@@ -152,6 +152,7 @@ test('returns only public runtime configuration', async () => {
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await response.json(), {
     siteName: 'Test Live',
+    overlayDownloadUrl: 'https://github.com/craftwyrd/webrtc-live/releases/latest',
     srs: { directEip: '', ipv6Eip: '' },
     transcode: { enabled: false, tiers: [] },
   });
@@ -251,6 +252,7 @@ test('serves fixed media endpoints without NATMap and ignores stale mapping file
       const publicConfig = await (await fetch(`${origin}/api/config`)).json();
       assert.deepEqual(publicConfig, {
         siteName: 'Test Live',
+        overlayDownloadUrl: 'https://github.com/craftwyrd/webrtc-live/releases/latest',
         srs: { directEip: endpoint, ipv6Eip: '[2001:db8::20]:8003' },
         transcode: { enabled: false, tiers: [] },
       });
@@ -379,6 +381,79 @@ test('scopes signed voice tokens to the requested live room across web and deskt
   } finally {
     await close(server);
   }
+});
+
+test('lets room owners issue revocable desktop overlay tokens that open their private room', async (t) => {
+  const owner = await account('register', 'overlay_owner');
+  const outsider = await account('register', 'overlay_outsider');
+  const route = '/api/publish/rooms/live/overlay_owner/overlay-tokens';
+  assert.equal((await api(route, owner, 'POST', {})).status, 403, 'pending owners cannot issue tokens');
+
+  const grant = await (await api('/api/publish/requests', owner, 'POST', { reason: 'Overlay room' })).json();
+  assert.equal(
+    (await api(`/api/admin/requests/${grant.id}`, admin, 'PATCH', { decision: 'approved', mode: 'permanent' })).status,
+    200,
+  );
+  const accessRoute = '/api/publish/rooms/live/overlay_owner/access';
+  assert.equal((await api(accessRoute, owner, 'PUT', { visibility: 'private', allowedUsernames: [] })).status, 200);
+  t.after(() => api(accessRoute, admin, 'PUT', { visibility: 'public', allowedUsernames: [] }));
+
+  assert.equal((await api(route)).status, 401);
+  assert.equal((await api(route, outsider)).status, 403);
+  assert.equal((await api(route, outsider, 'POST', {})).status, 403);
+
+  const issued = await api(route, owner, 'POST', { label: '直播电脑' });
+  assert.equal(issued.status, 200);
+  const credential = await issued.json();
+  assert.match(credential.token, /^[A-Za-z0-9_-]{32,}$/);
+  assert.equal(credential.label, '直播电脑');
+  const listed = await (await api(route, owner)).json();
+  assert.deepEqual(
+    listed.tokens.map(({ id, label }) => ({ id, label })),
+    [{ id: credential.id, label: '直播电脑' }],
+  );
+  assert.ok(!JSON.stringify(listed).includes(credential.token), 'the token is shown only once');
+
+  const bearer = { Authorization: `Bearer ${credential.token}` };
+  const voice = (headers) =>
+    fetch(`${baseUrl}/api/voice/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ app: 'live', stream: 'overlay_owner', identity: 'overlay:test', name: 'Overlay' }),
+    });
+  assert.equal((await voice({})).status, 401);
+  assert.equal((await voice(bearer)).status, 503, 'the token passes the private room check');
+  assert.equal(
+    (await fetch(`${baseUrl}/api/watch/access?app=live&stream=overlay_owner`, { headers: bearer })).status,
+    200,
+  );
+
+  const observer = await connectObserver('live', 'overlay_owner', 'overlay-token-1', bearer);
+  assert.equal((await observer.next((message) => message.type === 'chat_history')).roomId, 'live/overlay_owner');
+  await closeWebSocket(observer.socket);
+
+  // 令牌只对签发它的直播间有效
+  const otherAccess = '/api/publish/rooms/live/overlay_other/access';
+  assert.equal((await api(otherAccess, admin, 'PUT', { visibility: 'private', allowedUsernames: [] })).status, 200);
+  t.after(() => api(otherAccess, admin, 'PUT', { visibility: 'public', allowedUsernames: [] }));
+  const other = await fetch(`${baseUrl}/api/watch/access?app=live&stream=overlay_other`, { headers: bearer });
+  assert.equal(other.status, 401);
+
+  // 数量有上限，超出时淘汰最早的令牌
+  const extra = [];
+  for (let index = 0; index < 5; index++) extra.push(await (await api(route, owner, 'POST', {})).json());
+  const ids = (await (await api(route, owner)).json()).tokens.map((token) => token.id);
+  assert.equal(ids.length, 5);
+  assert.ok(!ids.includes(credential.id));
+  assert.equal((await voice(bearer)).status, 401, 'evicted tokens stop working');
+
+  const latest = extra.at(-1);
+  assert.equal((await api(`${route}/${latest.id}`, outsider, 'DELETE')).status, 403);
+  assert.equal((await api(`${route}/${latest.id}`, owner, 'DELETE')).status, 200);
+  assert.equal((await api(`${route}/${latest.id}`, owner, 'DELETE')).status, 404);
+  assert.equal((await voice({ Authorization: `Bearer ${latest.token}` })).status, 401, 'revoked tokens stop working');
+  assert.equal((await voice({ Authorization: `Bearer ${extra[0].token}` })).status, 503);
+  await assertSocketDenied('live', 'overlay_owner', null, 'observer');
 });
 
 test('keeps voice moderation unavailable until its server credentials are configured', async () => {
@@ -2545,14 +2620,14 @@ async function connectPresence(app, stream, userId, connectionId, name, session)
   return connectRoomSocket(query, session);
 }
 
-async function connectObserver(app, stream, connectionId) {
+async function connectObserver(app, stream, connectionId, headers) {
   const query = new URLSearchParams({ app, stream, connectionId, role: 'observer' });
-  return connectRoomSocket(query);
+  return connectRoomSocket(query, null, headers);
 }
 
-async function connectRoomSocket(query, session) {
+async function connectRoomSocket(query, session, headers = {}) {
   const socket = new WebSocket(`${baseUrl.replace('http:', 'ws:')}/ws/presence?${query}`, {
-    headers: session ? { Cookie: session.cookie } : {},
+    headers: { ...(session ? { Cookie: session.cookie } : {}), ...headers },
   });
   const queue = [];
   const waiters = [];

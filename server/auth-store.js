@@ -112,6 +112,8 @@ const LIST_TABLES = [
       'revision',
       'credential_hash',
       'expires_at',
+      'label',
+      'created_at',
     ],
     encode: (ticket) => [
       ticket.hash,
@@ -123,8 +125,10 @@ const LIST_TABLES = [
       nullable(ticket.grantId),
       nullable(ticket.revision),
       nullable(ticket.credentialHash),
-      // OBS 长期凭证的 expiresAt 为 null
+      // OBS 与桌面助手的长期凭证 expiresAt 为 null
       nullable(ticket.expiresAt),
+      nullable(ticket.label),
+      nullable(ticket.createdAt),
     ],
     decode: (row) =>
       withOptional(
@@ -136,6 +140,8 @@ const LIST_TABLES = [
           grantId: row.grant_id,
           revision: row.revision,
           credentialHash: row.credential_hash,
+          label: row.label,
+          createdAt: row.created_at,
         },
       ),
   },
@@ -313,7 +319,11 @@ function key(values) {
 }
 
 function ticketActive(ticket) {
-  return Boolean(ticket && ((ticket.kind === 'obs' && ticket.expiresAt === null) || ticket.expiresAt > Date.now()));
+  return Boolean(
+    ticket &&
+    (((ticket.kind === 'obs' || ticket.kind === 'overlay') && ticket.expiresAt === null) ||
+      ticket.expiresAt > Date.now()),
+  );
 }
 
 function prepareStatements(db) {
