@@ -86,6 +86,7 @@ function readConfig(environment = process.env) {
       'ADMIN_USERNAME (3-32 letters, digits, underscores) and ADMIN_PASSWORD (8-128 characters) must both be configured',
     );
   }
+  const srsApiOrigin = parseOrigin(text('SRS_API_ORIGIN') || 'http://127.0.0.1:1985', 'SRS_API_ORIGIN');
   return {
     HOST: text('HOST') || '0.0.0.0',
     PORT: parsePort(text('PORT') || '21080', 'PORT'),
@@ -113,7 +114,7 @@ function readConfig(environment = process.env) {
       1,
     ),
     UPLOAD_DIR: stateFile('UPLOAD_DIR', 'uploads'),
-    SRS_API_ORIGIN: parseOrigin(text('SRS_API_ORIGIN') || 'http://127.0.0.1:1985', 'SRS_API_ORIGIN'),
+    SRS_API_ORIGIN: srsApiOrigin,
     SRS_API_TOKEN: text('SRS_API_TOKEN'),
     SRS_HTTP_ORIGIN: parseOrigin(text('SRS_HTTP_ORIGIN') || 'http://127.0.0.1:8080', 'SRS_HTTP_ORIGIN'),
     SRS_STATIC_MAPPING: parseEndpoint(text('SRS_RTC_EIP'), 'SRS_RTC_EIP'),
@@ -129,7 +130,11 @@ function readConfig(environment = process.env) {
     TRANSCODE_PRESET: parsePreset(text('TRANSCODE_PRESET') || 'veryfast'),
     TRANSCODE_IDLE_SECONDS: parseCount(text('TRANSCODE_IDLE_SECONDS') || '60', 'TRANSCODE_IDLE_SECONDS', 10),
     FFMPEG_PATH: text('FFMPEG_PATH') || 'ffmpeg',
-    SRS_RTMP_ORIGIN: parseRtmpOrigin(text('SRS_RTMP_ORIGIN') || 'rtmp://127.0.0.1:1935', 'SRS_RTMP_ORIGIN'),
+    // 未单独配置时跟随 SRS_API_ORIGIN 的主机，避免容器或独立 SRS 部署时连到本机
+    SRS_RTMP_ORIGIN: parseRtmpOrigin(
+      text('SRS_RTMP_ORIGIN') || `rtmp://${new URL(srsApiOrigin).hostname}:1935`,
+      'SRS_RTMP_ORIGIN',
+    ),
   };
 }
 

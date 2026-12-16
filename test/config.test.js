@@ -99,6 +99,7 @@ test('parses transcoding options and RTMP origin', () => {
   assert.equal(defaults.SRS_RTMP_ORIGIN, 'rtmp://127.0.0.1:1935');
   assert.equal(defaults.TRANSCODE_PRESET, 'veryfast');
   assert.equal(readConfig({ SRS_RTMP_ORIGIN: 'rtmp://srs:1935/' }).SRS_RTMP_ORIGIN, 'rtmp://srs:1935');
+  assert.equal(readConfig({ SRS_API_ORIGIN: 'http://srs:1985' }).SRS_RTMP_ORIGIN, 'rtmp://srs:1935');
   assert.throws(() => readConfig({ TRANSCODE_PRESET: 'placebo' }), /TRANSCODE_PRESET/);
   assert.throws(() => readConfig({ SRS_RTMP_ORIGIN: 'http://srs:1935' }), /SRS_RTMP_ORIGIN/);
 });

@@ -169,7 +169,9 @@ function createTranscoder(config, { liveStreams, db }) {
         ? `无法启动 FFmpeg（${error.code || error.message}），请检查 FFMPEG_PATH`
         : `FFmpeg 已退出（${signal || code}）`;
       if (!job.stopping) {
-        const detail = lastLine(job.stderr);
+        let detail = lastLine(job.stderr);
+        if (/Connection refused/i.test(detail))
+          detail += `（连不上 ${config.SRS_RTMP_ORIGIN}，请检查 SRS 是否监听 RTMP 或 SRS_RTMP_ORIGIN）`;
         recentErrors.unshift({ key, at: new Date().toISOString(), message: detail ? `${reason}：${detail}` : reason });
         recentErrors.length = Math.min(recentErrors.length, RECENT_ERRORS);
         logError(`transcode ${key}: ${reason}${detail ? ` - ${detail}` : ''}`);
