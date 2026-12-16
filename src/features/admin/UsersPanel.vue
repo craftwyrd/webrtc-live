@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Eye, KeyRound, RefreshCw, Search, ShieldCheck } from '@lucide/vue'
-import { fetchUsers, updateUser } from '@/api/admin'
+import { Eye, KeyRound, RefreshCw, Search, ShieldCheck, Trash2 } from '@lucide/vue'
+import { deleteUser, fetchUsers, updateUser } from '@/api/admin'
 import { loadAuth, useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
 import { formatDateTime, GRANT_LABELS, GRANT_TONES } from '@/lib/format'
@@ -28,6 +28,7 @@ const error = ref('')
 const search = ref('')
 const status = ref('all')
 const busyId = ref('')
+const deletingId = ref('')
 const target = ref(null)
 const dialog = ref('')
 
@@ -60,6 +61,10 @@ const viewPasswordOpen = computed({
 const disableOpen = computed({
   get: () => dialog.value === 'disable',
   set: (open) => (dialog.value = open ? 'disable' : ''),
+})
+const deleteOpen = computed({
+  get: () => dialog.value === 'delete',
+  set: (open) => (dialog.value = open ? 'delete' : ''),
 })
 
 async function refresh() {
@@ -108,6 +113,20 @@ async function setDisabled(user, disabled) {
     toast.error(reason.message)
   } finally {
     busyId.value = ''
+    await refresh()
+  }
+}
+
+async function removeUser(user) {
+  if (busyId.value || !user) return
+  busyId.value = deletingId.value = user.id
+  try {
+    await deleteUser(user.id)
+    toast.success(`${user.username} 已删除`)
+  } catch (reason) {
+    toast.error(reason.message)
+  } finally {
+    busyId.value = deletingId.value = ''
     await refresh()
   }
 }
@@ -200,7 +219,7 @@ onMounted(refresh)
           <UiButton
             v-if="user.disabled"
             size="sm"
-            :loading="busyId === user.id"
+            :loading="busyId === user.id && !deletingId"
             :disabled="Boolean(busyId)"
             @click="setDisabled(user, false)"
           >
@@ -210,12 +229,22 @@ onMounted(refresh)
             v-else
             size="sm"
             variant="danger"
-            :loading="busyId === user.id"
+            :loading="busyId === user.id && !deletingId"
             :disabled="Boolean(busyId) || isSelf(user)"
             :title="isSelf(user) ? '不能禁用当前登录的账户' : undefined"
             @click="open('disable', user)"
           >
             禁用
+          </UiButton>
+          <UiButton
+            size="sm"
+            variant="danger"
+            :loading="deletingId === user.id"
+            :disabled="Boolean(busyId) || isSelf(user)"
+            :title="isSelf(user) ? '不能删除当前登录的账户' : undefined"
+            @click="open('delete', user)"
+          >
+            <Trash2 class="size-4" aria-hidden="true" />删除
           </UiButton>
         </div>
       </li>
@@ -234,6 +263,14 @@ onMounted(refresh)
       confirm-text="确认禁用"
       danger
       @confirm="setDisabled(target, true)"
+    />
+    <UiConfirm
+      v-model:open="deleteOpen"
+      :title="`删除 ${target?.username || ''}？`"
+      description="删除后无法恢复：账户、登录会话、推流凭证和直播间授权都会被移除，正在进行的直播也会断开。"
+      confirm-text="确认删除"
+      danger
+      @confirm="removeUser(target)"
     />
   </UiCard>
 </template>

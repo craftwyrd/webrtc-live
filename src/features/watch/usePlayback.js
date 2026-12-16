@@ -33,7 +33,7 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
   const host = ref('')
   const rawUrl = ref(DEFAULT_WHEP_PATH)
   const line = ref('line1')
-  /** 'source' 为原画，其余为服务端转码档位 id（如 720p30） */
+  /** 'source' 为原画，其余为服务端转码档位 id（如 1080p60b5000） */
   const quality = ref(readStoredQuality())
   const starting = ref(false)
   const error = ref('')
@@ -63,13 +63,16 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
     { value: SOURCE_QUALITY, label: '原画', detail: '主播推流画质，延迟最低' },
     ...tiers.value.map((tier) => ({
       value: tier.id,
-      label: `${tier.height}P ${tier.fps} 帧`,
+      label: `${tier.height}P${tier.fps}`,
       detail: formatBitrate(tier.bitrate),
     })),
   ])
-  const qualityLabel = computed(
-    () => qualityOptions.value.find((option) => option.value === activeQuality.value)?.label || '原画',
-  )
+  /** 同一分辨率可能有多个码率档位，按钮上带上码率才分得清 */
+  const qualityLabel = computed(() => {
+    const option = qualityOptions.value.find((item) => item.value === activeQuality.value)
+    if (!option || option.value === SOURCE_QUALITY) return '原画'
+    return `${option.label} · ${option.detail}`
+  })
   const lineOptions = computed(() => [
     { value: 'line1', label: '默认线路' },
     ...(ipv6Eip.value ? [{ value: 'line2', label: 'IPv6 备用' }] : []),

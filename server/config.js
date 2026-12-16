@@ -65,13 +65,6 @@ function parseRtmpOrigin(value, name) {
   }
 }
 
-const X264_PRESETS = ['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium'];
-
-function parsePreset(value) {
-  if (!X264_PRESETS.includes(value)) throw new Error(`TRANSCODE_PRESET must be one of ${X264_PRESETS.join(', ')}`);
-  return value;
-}
-
 function readConfig(environment = process.env) {
   const text = (name, fallback = '') => String(environment[name] ?? fallback).trim();
   const stateFile = (name, filename) => text(name) || path.join(ROOT_DIR, '.data', filename);
@@ -127,7 +120,6 @@ function readConfig(environment = process.env) {
     VOICE_MODERATOR_TOKEN: text('VOICE_MODERATOR_TOKEN'),
     // 观众可选画质的转码参数；是否开放、开放哪些档位在管理后台设置
     TRANSCODE_MAX_JOBS: parseCount(text('TRANSCODE_MAX_JOBS') || '3', 'TRANSCODE_MAX_JOBS', 1),
-    TRANSCODE_PRESET: parsePreset(text('TRANSCODE_PRESET') || 'veryfast'),
     TRANSCODE_IDLE_SECONDS: parseCount(text('TRANSCODE_IDLE_SECONDS') || '60', 'TRANSCODE_IDLE_SECONDS', 10),
     FFMPEG_PATH: text('FFMPEG_PATH') || 'ffmpeg',
     // 未单独配置时跟随 SRS_API_ORIGIN 的主机，避免容器或独立 SRS 部署时连到本机

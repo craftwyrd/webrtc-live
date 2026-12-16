@@ -99,7 +99,10 @@ function health(viewer) {
 }
 
 function qualityLabel(id) {
-  return id === 'source' ? '原画' : id.replace(/^(\d+)p(\d+)$/, '$1P $2帧')
+  if (id === 'source') return '原画'
+  const match = id?.match(/^(\d+)p(\d+)(?:b(\d+))?$/)
+  if (!match) return id || '—'
+  return `${match[1]}P${match[2]}${match[3] ? ` · ${formatBitrate(Number(match[3]))}` : ''}`
 }
 
 function formatBytes(bytes) {
@@ -170,7 +173,7 @@ function metric(value, unit = '') {
             <tr v-for="job in jobs" :key="job.key" class="border-t border-line">
               <td class="py-2 pr-4 font-mono text-xs">{{ job.roomId }}</td>
               <td class="py-2 pr-4">
-                {{ qualityLabel(job.tier) }} <small class="text-muted">{{ formatBitrate(job.bitrate) }}</small>
+                {{ qualityLabel(job.tier) }}
               </td>
               <td class="py-2 pr-4">
                 <UiBadge :tone="job.state === 'running' ? 'mint' : 'butter'">

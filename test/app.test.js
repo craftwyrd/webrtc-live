@@ -165,40 +165,47 @@ test('lets administrators choose which quality tiers viewers can select', async 
 
   const initial = await (await api('/api/admin/transcode', admin)).json();
   assert.equal(initial.enabled, false);
-  assert.equal(initial.tiers.length, 6);
+  assert.equal(initial.preset, 'medium');
+  assert.equal(initial.tiers.length, 4);
+  assert.deepEqual(initial.options.presets.includes('slow'), true);
   t.after(() => api('/api/admin/transcode', admin, 'PUT', { enabled: false, tiers: [] }));
 
   const invalid = await api('/api/admin/transcode', admin, 'PUT', {
     enabled: true,
-    tiers: [{ id: '720p30', bitrate: 1 }],
+    tiers: [{ height: 720, fps: 30, bitrate: 1 }],
   });
   assert.equal(invalid.status, 400);
 
   const saved = await api('/api/admin/transcode', admin, 'PUT', {
     enabled: true,
-    tiers: initial.tiers.map((tier) => ({ id: tier.id, enabled: tier.id === '720p30', bitrate: 2800 })),
+    preset: 'fast',
+    tiers: [
+      { height: 1080, fps: 60, bitrate: 6000, enabled: false },
+      { height: 1080, fps: 60, bitrate: 2800 },
+    ],
   });
   assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).preset, 'fast');
   const config = await (await fetch(`${baseUrl}/api/config`)).json();
   assert.deepEqual(config.transcode, {
     enabled: true,
-    tiers: [{ id: '720p30', height: 720, fps: 30, bitrate: 2800 }],
+    tiers: [{ id: '1080p60b2800', height: 1080, fps: 60, bitrate: 2800 }],
   });
 
   // 未开放的档位不能拉流
-  const closed = await whep('live', 'someone-q1080p60');
+  const closed = await whep('live', 'someone-q1080p60b6000');
   assert.equal(closed.status, 404);
   assert.match((await closed.json()).error, /档位未开放/);
 });
 
 test('reserves quality variant stream names for the server transcoder', async () => {
   // 没有内部令牌时，任何人都不能推画质档位流
-  const variant = await hook('forged-token', 'someone-q720p30');
+  const variant = await hook('forged-token', 'someone-q720p30b3000');
   assert.equal(variant.status, 403);
   assert.match((await variant.json()).error, /只能由服务器推送/);
   // 未开启转码时，请求画质档位直接返回 404，不会转发给 SRS
   const before = requests.length;
-  const response = await whep('live', 'someone-q720p30');
+  const response = await whep('live', 'someone-q720p30b3000');
   assert.equal(response.status, 404);
   assert.match((await response.json()).error, /未开放画质选择/);
   assert.equal(
@@ -1767,6 +1774,44 @@ test('limits user administration to admins and invalidates disabled accounts and
   const enabled = await account('login', 'managed_user');
   assert.equal((await api('/api/publish/requests', enabled)).status, 200);
   assert.equal((await hook(token, 'managed_user')).status, 403, 're-enabling cannot revive old credentials');
+});
+
+test('lets administrators delete accounts, revoking their rooms, credentials and live publishers', async (t) => {
+  t.after(() => {
+    liveStreams = [];
+  });
+  const user = await account('register', 'deleted_user');
+  const grant = await (await api('/api/publish/requests', user, 'POST', { reason: 'Soon deleted' })).json();
+  assert.equal(
+    (await api(`/api/admin/requests/${grant.id}`, admin, 'PATCH', { decision: 'approved', mode: 'permanent' })).status,
+    200,
+  );
+  const { token } = await (
+    await api('/api/publish/credentials', user, 'POST', { app: 'live', stream: 'deleted_user' })
+  ).json();
+  const route = `/api/admin/users/${user.user.id}`;
+  assert.equal((await api(route, null, 'DELETE')).status, 401);
+  assert.equal((await api(route, user, 'DELETE')).status, 403);
+  assert.equal((await api(`/api/admin/users/${admin.user.id}`, admin, 'DELETE')).status, 400, 'cannot delete self');
+  assert.equal((await api('/api/admin/users/missing-user', admin, 'DELETE')).status, 404);
+  liveStreams = [
+    { id: 'deleted-stream', app: 'live', name: 'deleted_user', publish: { active: true, cid: 'deleted-client' } },
+  ];
+  assert.equal((await api(route, admin, 'DELETE')).status, 200);
+  if (liveStreams.length) await once(fakeSrs, 'publisher-removed', { signal: AbortSignal.timeout(8000) });
+  assert.equal(liveStreams.length, 0, 'deleting an account disconnects its live publisher');
+  const users = (await (await api('/api/admin/users', admin)).json()).users;
+  assert.ok(!users.some((item) => item.id === user.user.id));
+  const requests = (await (await api('/api/admin/requests', admin)).json()).requests;
+  assert.ok(!requests.some((item) => item.id === grant.id), 'the account room grants are removed');
+  assert.equal((await api('/api/publish/requests', user)).status, 401);
+  assert.equal((await hook(token, 'deleted_user')).status, 403);
+  assert.equal(
+    (await api('/api/auth/login', null, 'POST', { username: 'deleted_user', password: 'test-publisher-password-123' }))
+      .status,
+    401,
+  );
+  assert.equal((await api(route, admin, 'DELETE')).status, 404);
 });
 
 test('validates admin password resets and revokes sessions, publishing credentials and private playback', async (t) => {

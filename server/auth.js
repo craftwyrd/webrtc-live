@@ -482,6 +482,45 @@ function installAuth(app, config, db) {
       response.json({ user });
     }),
   );
+  app.delete(
+    '/api/admin/users/:id',
+    requireAdmin,
+    wrap(async (request, response) => {
+      await store.change((state) => {
+        actor(state, request, true);
+        const user = state.users.find((entry) => entry.id === request.params.id);
+        if (!user) throw fail(404, '账号不存在');
+        if (user.id === request.account.id) throw fail(400, '不能删除当前登录的管理员账号');
+        if (
+          user.role === 'admin' &&
+          !state.users.some((entry) => entry.id !== user.id && entry.role === 'admin' && !entry.disabled)
+        )
+          throw fail(400, '必须保留至少一个可用的管理员账号');
+        // 先按“停用”撤销会话、凭证与私密房语音范围，再移除账号本身
+        revokeAccountAccess(state, user);
+        const rooms = state.grants.filter((grant) => grant.userId === user.id).map((grant) => grant.roomId);
+        state.grants = state.grants.filter((grant) => grant.userId !== user.id);
+        state.users = state.users.filter((entry) => entry.id !== user.id);
+        for (const policy of Object.values(state.roomAccess)) {
+          policy.allowedUserIds = policy.allowedUserIds.filter((id) => id !== user.id);
+        }
+        state.audit.push({
+          action: 'delete_user',
+          userId: user.id,
+          username: user.username,
+          rooms,
+          actor: request.account.id,
+          at: new Date().toISOString(),
+        });
+      });
+      try {
+        await Promise.all([enforceExpiry(), access.changed()]);
+      } catch {
+        throw fail(502, '账号已删除，但直播连接清理失败，请检查 SRS 后重试');
+      }
+      response.json({ ok: true });
+    }),
+  );
 
   async function srsRequest(route, method = 'GET') {
     try {

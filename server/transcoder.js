@@ -50,7 +50,8 @@ function createTranscoder(config, { liveStreams, db }) {
       SETTINGS_KEY,
       JSON.stringify({
         enabled: next.enabled,
-        tiers: next.tiers.map(({ id, enabled, bitrate }) => ({ id, enabled, bitrate })),
+        preset: next.preset,
+        tiers: next.tiers.map(({ height, fps, bitrate, enabled }) => ({ height, fps, bitrate, enabled })),
       }),
     );
     settings = next;
@@ -125,7 +126,7 @@ function createTranscoder(config, { liveStreams, db }) {
       input: `${config.SRS_RTMP_ORIGIN}/${appName}/${base}?play_token=${internalToken}`,
       output: `${config.SRS_RTMP_ORIGIN}/${appName}/${output}?publish_token=${internalToken}`,
       tier,
-      preset: config.TRANSCODE_PRESET,
+      preset: settings.preset,
     });
     const child = spawn(config.FFMPEG_PATH, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     const job = {
@@ -145,7 +146,7 @@ function createTranscoder(config, { liveStreams, db }) {
       stopping: false,
     };
     jobs.set(key, job);
-    log(`transcode start ${key} (${tier.bitrate} kbps)`);
+    log(`transcode start ${key} (${tier.bitrate} kbps, ${settings.preset})`);
 
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk) => {
@@ -264,7 +265,7 @@ function createTranscoder(config, { liveStreams, db }) {
       enabled: settings.enabled,
       ffmpeg: { available: ffmpeg.available, version: ffmpeg.version },
       maxJobs: config.TRANSCODE_MAX_JOBS,
-      preset: config.TRANSCODE_PRESET,
+      preset: settings.preset,
       cores: os.cpus().length,
       jobs: [...jobs.values()].map((job) => ({
         key: job.key,
@@ -312,8 +313,9 @@ function createTranscoder(config, { liveStreams, db }) {
 }
 
 function ffmpegArguments({ input, output, tier, preset }) {
-  const filters = [`scale=-2:'min(${tier.height},ih)'`];
-  // 60 帧档位不强制补帧：原流只有 30 帧时保持 30 帧
+  // lanczos 缩放比默认的 bicubic 更锐利，文字和细线更清楚
+  const filters = [`scale=-2:'min(${tier.height},ih)':flags=lanczos`];
+  // 60 帧档位不强制补帧：原流只有 30 帧时保持 30 帧（WebRTC 来源的帧率探测不可靠，不用 source_fps）
   if (tier.fps < 60) filters.push(`fps=${tier.fps}`);
   const gop = tier.fps * 2;
   return [

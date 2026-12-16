@@ -97,65 +97,90 @@ test('loads the application root .env and preserves explicit process environment
 test('parses transcoding options and RTMP origin', () => {
   const defaults = readConfig({});
   assert.equal(defaults.SRS_RTMP_ORIGIN, 'rtmp://127.0.0.1:1935');
-  assert.equal(defaults.TRANSCODE_PRESET, 'veryfast');
   assert.equal(readConfig({ SRS_RTMP_ORIGIN: 'rtmp://srs:1935/' }).SRS_RTMP_ORIGIN, 'rtmp://srs:1935');
   assert.equal(readConfig({ SRS_API_ORIGIN: 'http://srs:1985' }).SRS_RTMP_ORIGIN, 'rtmp://srs:1935');
-  assert.throws(() => readConfig({ TRANSCODE_PRESET: 'placebo' }), /TRANSCODE_PRESET/);
   assert.throws(() => readConfig({ SRS_RTMP_ORIGIN: 'http://srs:1935' }), /SRS_RTMP_ORIGIN/);
 });
 
 test('normalizes administrator transcoding settings', () => {
-  // 没保存过设置：默认不开放，6 个档位都勾选
+  // 没保存过设置：默认不开放，档位以保留分辨率、降码率为主
   const defaults = normalizeTranscodeSettings(null);
   assert.equal(defaults.enabled, false);
+  assert.equal(defaults.preset, 'medium');
   assert.deepEqual(
-    defaults.tiers.map((tier) => [tier.id, tier.enabled, tier.bitrate]),
-    [
-      ['1080p60', true, 8000],
-      ['1080p30', true, 5000],
-      ['720p60', true, 4500],
-      ['720p30', true, 3000],
-      ['480p60', true, 2000],
-      ['480p30', true, 1200],
-    ],
+    defaults.tiers.map((tier) => tier.id),
+    ['1080p60b8000', '1080p60b5000', '1080p30b3000', '720p30b1500'],
   );
 
+  // 同一分辨率可以有多个码率，按分辨率、帧率、码率从高到低排列
   const saved = normalizeTranscodeSettings(
     {
       enabled: true,
+      preset: 'slow',
       tiers: [
-        { id: '1080p60', enabled: false },
-        { id: '480p30', enabled: true, bitrate: 900 },
+        { height: 1080, fps: 60, bitrate: 3000, enabled: false },
+        { height: 720, fps: 30, bitrate: 1200 },
+        { height: 1080, fps: 60, bitrate: 6000 },
       ],
     },
     true,
   );
-  assert.equal(saved.tiers.find((tier) => tier.id === '1080p60').enabled, false);
-  assert.equal(saved.tiers.find((tier) => tier.id === '480p30').bitrate, 900);
-
-  assert.throws(() => normalizeTranscodeSettings({ tiers: [] }, true), /是否开放/);
-  assert.throws(() => normalizeTranscodeSettings({ enabled: true, tiers: [{ id: '360p30' }] }, true), /档位无效/);
-  assert.throws(
-    () => normalizeTranscodeSettings({ enabled: true, tiers: [{ id: '720p30', bitrate: 50 }] }, true),
-    /码率/,
+  assert.equal(saved.preset, 'slow');
+  assert.deepEqual(
+    saved.tiers.map((tier) => [tier.id, tier.enabled]),
+    [
+      ['1080p60b6000', true],
+      ['1080p60b3000', false],
+      ['720p30b1200', true],
+    ],
   );
-  // 读取已保存数据时不抛错，回退默认码率
-  assert.equal(
-    normalizeTranscodeSettings({ enabled: true, tiers: [{ id: '720p30', bitrate: 50 }] }).tiers[3].bitrate,
-    3000,
+
+  const strict = (input) => normalizeTranscodeSettings({ enabled: true, ...input }, true);
+  assert.throws(() => normalizeTranscodeSettings({ tiers: [] }, true), /是否开放/);
+  assert.throws(() => strict({ preset: 'placebo', tiers: [] }), /编码预设/);
+  assert.throws(() => strict({ tiers: [{ height: 1000, fps: 30, bitrate: 2000 }] }), /分辨率/);
+  assert.throws(() => strict({ tiers: [{ height: 720, fps: 120, bitrate: 2000 }] }), /帧率/);
+  assert.throws(() => strict({ tiers: [{ height: 720, fps: 30, bitrate: 50 }] }), /码率/);
+  assert.throws(
+    () =>
+      strict({
+        tiers: [
+          { height: 720, fps: 30, bitrate: 2000 },
+          { height: 720, fps: 30, bitrate: 2000, enabled: false },
+        ],
+      }),
+    /重复/,
+  );
+  assert.throws(
+    () => strict({ tiers: Array.from({ length: 9 }, (_, i) => ({ height: 720, fps: 30, bitrate: 1000 + i })) }),
+    /最多/,
+  );
+
+  // 读取第一版保存的数据：按旧 id 还原分辨率和帧率，跳过无效项
+  const legacy = normalizeTranscodeSettings({
+    enabled: true,
+    tiers: [
+      { id: '720p30', enabled: true, bitrate: 2800 },
+      { id: '480p60', enabled: false, bitrate: 50 },
+    ],
+  });
+  assert.equal(legacy.preset, 'medium');
+  assert.deepEqual(
+    legacy.tiers.map((tier) => [tier.id, tier.height, tier.fps, tier.enabled]),
+    [['720p30b2800', 720, 30, true]],
   );
 });
 
 test('recognizes quality variants and counts their audience with the source room', () => {
-  assert.deepEqual(parseVariant('alice-q720p30'), { base: 'alice', tier: '720p30' });
+  assert.deepEqual(parseVariant('alice-q720p30b3000'), { base: 'alice', tier: '720p30b3000' });
   assert.equal(parseVariant('alice'), null);
-  assert.equal(parseVariant('alice-q360p30'), null);
+  assert.equal(parseVariant('alice-q720p30'), null);
 
   const streams = [
     // 原流：主播 1 + 两路转码拉流 + 观众 2
     { app: 'live', name: 'alice', clients: 5 },
-    { app: 'live', name: 'alice-q720p30', clients: 3 },
-    { app: 'live', name: 'alice-q480p30', clients: 1 },
+    { app: 'live', name: 'alice-q1080p60b5000', clients: 3 },
+    { app: 'live', name: 'alice-q720p30b1500', clients: 1 },
     { app: 'live', name: 'bob', clients: 2 },
   ];
   assert.equal(audienceOf(streams, 'live', 'alice'), 4);

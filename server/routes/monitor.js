@@ -3,6 +3,10 @@
 const express = require('express');
 const { handle } = require('../lib/http');
 const { log } = require('../lib/log');
+const { FRAME_RATES, HEIGHTS, X264_PRESETS } = require('../lib/variants');
+
+// 管理页面的可选项，与服务端校验保持一致
+const OPTIONS = { heights: HEIGHTS, frameRates: FRAME_RATES, presets: X264_PRESETS };
 
 /** 管理员负载监控：系统、SRS 网络、转码进程与观众播放指标 */
 function registerMonitorRoutes(app, { auth, monitor }) {
@@ -20,12 +24,12 @@ function registerMonitorRoutes(app, { auth, monitor }) {
     }),
   );
 
-  // 画质档位开放设置：保存后立即生效，已在转码的档位等没人看时自然停止
+  // 画质档位设置：保存后立即生效，已在转码的档位等没人看时自然停止
   app.get(
     '/api/admin/transcode',
     auth.requireAdmin,
     handle(async (request, response) => {
-      response.set('Cache-Control', 'no-store').json(auth.transcoder.settings());
+      response.set('Cache-Control', 'no-store').json({ ...auth.transcoder.settings(), options: OPTIONS });
     }),
   );
   app.put(
@@ -35,8 +39,8 @@ function registerMonitorRoutes(app, { auth, monitor }) {
     handle(async (request, response) => {
       const settings = auth.transcoder.updateSettings(request.body);
       const open = settings.enabled ? settings.tiers.filter((tier) => tier.enabled).map((tier) => tier.id) : [];
-      log(`transcode settings updated by ${request.account.username}: ${open.join(',') || 'off'}`);
-      response.json(settings);
+      log(`transcode settings updated by ${request.account.username}: ${open.join(',') || 'off'} (${settings.preset})`);
+      response.json({ ...settings, options: OPTIONS });
     }),
   );
 }

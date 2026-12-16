@@ -48,3 +48,8 @@ export async function fetchUserPassword(id) {
 export function updateUser(id, changes) {
   return request(`/api/admin/users/${path(id)}`, { method: 'PATCH', body: changes })
 }
+
+/** 永久删除账号及其直播间授权，正在进行的直播会被断开 */
+export function deleteUser(id) {
+  return request(`/api/admin/users/${path(id)}`, { method: 'DELETE' })
+}
