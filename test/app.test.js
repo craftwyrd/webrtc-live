@@ -2498,9 +2498,16 @@ test('records broadcast sessions and serves recordings only to administrators', 
   assert.equal(broadcast.recording, 'failed');
   assert.match(broadcast.recordError, /FFMPEG_PATH/);
 
+  // 观看页时移：只有管理员能查当前直播的录像进度
+  const timeshift = '/api/admin/rooms/live/rec_host/timeshift';
+  assert.equal((await send(timeshift, owner)).status, 403);
+  assert.equal((await send('/api/admin/rooms/live/bad%20name/timeshift', administrator)).status, 400);
+  assert.equal((await (await send(timeshift, administrator)).json()).broadcast.id, broadcast.id);
+
   // 下播
   liveStreams = [];
   await recorder.sync(liveStreams);
+  assert.equal((await (await send(timeshift, administrator)).json()).broadcast, null);
   listing = await (await send('/api/admin/broadcasts', administrator)).json();
   assert.equal(listing.broadcasts[0].live, false);
   assert.ok(Date.parse(listing.broadcasts[0].endedAt) >= Date.parse(listing.broadcasts[0].startedAt));

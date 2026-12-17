@@ -4,6 +4,9 @@ import { SliderRange, SliderRoot, SliderThumb, SliderTrack } from 'reka-ui'
 
 const value = defineModel({ type: Number, default: 0 })
 
+/** commit：松开拖动或用键盘调整后触发一次，适合拖完才生效的场景（如进度条） */
+const emit = defineEmits(['commit'])
+
 defineProps({
   label: { type: String, required: true },
   min: { type: Number, default: 0 },
@@ -29,6 +32,7 @@ const values = computed({
     :max="max"
     :step="step"
     class="relative flex h-5 w-full touch-none items-center select-none"
+    @value-commit="emit('commit', $event[0])"
   >
     <SliderTrack :class="['relative h-1.5 grow overflow-hidden rounded-full', light ? 'bg-white/50' : 'bg-pink-100']">
       <SliderRange class="absolute h-full rounded-full bg-pink-400" />

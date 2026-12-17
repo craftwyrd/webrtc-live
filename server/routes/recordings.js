@@ -59,6 +59,17 @@ function registerRecordingRoutes(app, { auth, roomStore }) {
     }),
   );
 
+  // 观看页时移：房间当前这场直播的录像进度，前端据此决定能否拖动进度条
+  app.get(
+    '/api/admin/rooms/:app/:stream/timeshift',
+    auth.requireAdmin,
+    handle(async (request, response) => {
+      const appName = validateRoomSegment(request.params.app, 'app');
+      const stream = validateRoomSegment(request.params.stream, 'stream');
+      response.set('Cache-Control', 'no-store').json({ broadcast: recorder.current(`${appName}/${stream}`) });
+    }, /must use/),
+  );
+
   // 录制设置：保留天数、存储占用，以及每个房间的开关
   app.get(
     '/api/admin/recording',

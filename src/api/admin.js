@@ -72,6 +72,11 @@ export function recordingPlaylistUrl(id) {
 }
 
 /** 录制设置：{ retentionDays, storage: { usedBytes, freeBytes }, rooms: [{ id, app, stream, title, owner, enabled }] } */
+/** 观看页时移：房间当前直播的录像进度，没在直播时 broadcast 为 null */
+export function fetchTimeshift(app, stream) {
+  return request(`/api/admin/rooms/${path(app)}/${path(stream)}/timeshift`, { session: true })
+}
+
 export function fetchRecordingSettings() {
   return request('/api/admin/recording', { session: true })
 }

@@ -5,6 +5,7 @@ import {
   Check,
   Gauge,
   Heart,
+  History,
   LoaderCircle,
   Maximize,
   Minimize,
@@ -12,6 +13,7 @@ import {
   Play,
   RefreshCw,
   Route,
+  Radio,
   Send,
   SquareArrowOutUpRight,
   SquareArrowUpLeft,
@@ -19,13 +21,16 @@ import {
   Volume2,
   VolumeX,
 } from '@lucide/vue'
+import { useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
 import { burstFrom } from '@/lib/fx'
+import { formatDuration } from '@/lib/format'
 import { CHAT_TEXT_MAX_LENGTH } from '@/composables/useWatchRoom'
 import UiMenu from '@/components/ui/UiMenu.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import { useWatchContext } from './context'
 import { useDanmu } from './useDanmu'
+import { LIVE_EDGE_SECONDS, useTimeshift } from './useTimeshift'
 
 const VOLUME_STORAGE_KEY = 'craftwyrd-live.player-volume'
 const CONTROLS_IDLE_DELAY = 3000
@@ -34,9 +39,11 @@ const CONTROLS_IDLE_DELAY_FULLSCREEN = 1500
 
 const { room, player, playback } = useWatchContext()
 const { toast } = useToast()
+const { isAdmin } = useAuth()
 
 const stage = ref(null)
 const video = ref(null)
+const replayVideo = ref(null)
 const controls = ref(null)
 const heartButton = ref(null)
 const paused = ref(true)
@@ -50,6 +57,8 @@ const webFullscreen = ref(false)
 const controlsVisible = ref(true)
 const qualityMenuOpen = ref(false)
 const lineMenuOpen = ref(false)
+/** 拖动进度条时的临时位置，松手后才真正跳转 */
+const scrubbing = ref(null)
 let idleTimer = null
 let heartId = 0
 
@@ -61,6 +70,28 @@ const {
 } = useDanmu(room.messages, () => danmuEnabled.value && playback.isLive.value)
 
 const isLive = playback.isLive
+// 时移回看暂时只开放给管理员
+const timeshift = useTimeshift({
+  app: playback.app,
+  stream: playback.stream,
+  enabled: computed(() => isAdmin.value && isLive.value),
+  onError: (message) => toast.error(message),
+})
+const replaying = timeshift.active
+const showTimeline = computed(() => timeshift.available.value || replaying.value)
+const timelineValue = computed({
+  get: () => scrubbing.value ?? timeshift.current.value,
+  set: (value) => (scrubbing.value = value),
+})
+const timelineLabel = computed(() => {
+  if (scrubbing.value !== null) {
+    const behind = timeshift.duration.value - scrubbing.value
+    return behind <= LIVE_EDGE_SECONDS ? '直播' : `-${formatDuration(behind)}`
+  }
+  return replaying.value ? `-${formatDuration(timeshift.behind.value)}` : '直播'
+})
+/** 正在出声、响应播放按钮的那个画面 */
+const activeVideo = computed(() => (replaying.value ? replayVideo.value : video.value))
 const menuOpen = computed(() => qualityMenuOpen.value || lineMenuOpen.value)
 // 原生全屏只渲染全屏元素内部，菜单弹层要挂到舞台里
 const menuTarget = computed(() => (fullscreen.value ? stage.value : 'body'))
@@ -82,6 +113,13 @@ const overlay = computed(() => {
 })
 
 watch(video, (element) => player.attachVideo(element))
+watch(replaying, (active) => {
+  // 回看时直播画面继续在底下接收，只是静音，回到直播时无需重连
+  if (video.value) video.value.muted = active || muted.value
+  if (!active && video.value?.paused) video.value.play().catch(() => {})
+  paused.value = activeVideo.value?.paused ?? true
+  showControls()
+})
 watch(isLive, (live) => {
   if (live) showControls()
   else {
@@ -95,6 +133,7 @@ watch(menuOpen, (open) => {
 })
 watch(volume, (value) => {
   if (video.value) video.value.volume = value
+  if (replayVideo.value) replayVideo.value.volume = value
   if (value > 0 && muted.value) setMuted(false)
   try {
     window.localStorage.setItem(VOLUME_STORAGE_KEY, String(value))
@@ -106,6 +145,8 @@ watch(volume, (value) => {
 onMounted(() => {
   player.attachVideo(video.value)
   video.value.volume = volume.value
+  replayVideo.value.volume = volume.value
+  timeshift.attach(replayVideo.value)
   document.addEventListener('fullscreenchange', syncFullscreen)
   document.addEventListener('keydown', handleKeydown)
 })
@@ -128,14 +169,21 @@ function readStoredVolume() {
 
 /* ── 播放控制 ── */
 function togglePlay() {
-  if (!video.value) return
-  if (video.value.paused) video.value.play().catch(() => toast.error('浏览器阻止了播放，请再点一次'))
-  else video.value.pause()
+  const element = activeVideo.value
+  if (!element) return
+  if (element.paused) element.play().catch(() => toast.error('浏览器阻止了播放，请再点一次'))
+  else element.pause()
+}
+
+/** 两个画面的播放事件都会到这里，只认当前显示的那个 */
+function syncPaused(event) {
+  if (event.target === activeVideo.value) paused.value = event.target.paused
 }
 
 function setMuted(value) {
   muted.value = value
-  if (video.value) video.value.muted = value
+  if (video.value) video.value.muted = value || replaying.value
+  if (replayVideo.value) replayVideo.value.muted = value
 }
 
 function toggleMute() {
@@ -158,6 +206,13 @@ function showControls() {
     if (menuOpen.value || controls.value?.matches(':hover, :has(:focus-visible)')) showControls()
     else controlsVisible.value = false
   }, delay)
+}
+
+/* ── 时移回看 ── */
+function commitSeek(value) {
+  scrubbing.value = null
+  timeshift.seek(value)
+  showControls()
 }
 
 /* ── 全屏 ── */
@@ -283,8 +338,18 @@ defineExpose({ exitAllFullscreen })
         class="size-full object-contain"
         playsinline
         autoplay
-        @play="paused = false"
-        @pause="paused = true"
+        @play="syncPaused"
+        @pause="syncPaused"
+        @click="togglePlay"
+      />
+      <!-- 时移回看：盖在直播画面上，直播连接保持不断 -->
+      <video
+        v-show="replaying"
+        ref="replayVideo"
+        class="absolute inset-0 size-full bg-[#2e1e2a] object-contain"
+        playsinline
+        @play="syncPaused"
+        @pause="syncPaused"
         @click="togglePlay"
       />
 
@@ -356,7 +421,10 @@ defineExpose({ exitAllFullscreen })
       </button>
 
       <!-- LIVE 角标 -->
-      <span v-if="isLive" class="live-pill absolute top-3 left-3">
+      <span v-if="isLive && replaying" class="live-pill absolute top-3 left-3 [background:var(--color-lilac-ink)]">
+        <History class="size-3" aria-hidden="true" />回看中
+      </span>
+      <span v-else-if="isLive" class="live-pill absolute top-3 left-3">
         <Heart class="size-3 animate-beat" fill="currentColor" aria-hidden="true" />LIVE
       </span>
 
@@ -371,6 +439,23 @@ defineExpose({ exitAllFullscreen })
         ]"
         @focusin="showControls"
       >
+        <div v-if="showTimeline" class="flex basis-full items-center gap-2.5 px-1.5 pb-0.5">
+          <div class="min-w-0 flex-1">
+            <UiSlider
+              v-model="timelineValue"
+              label="回看进度"
+              :max="Math.max(1, timeshift.duration.value)"
+              :step="1"
+              @commit="commitSeek"
+            />
+          </div>
+          <span class="w-16 flex-none text-right text-xs font-bold text-pink-ink tabular-nums">{{
+            timelineLabel
+          }}</span>
+          <button v-if="replaying" type="button" class="player-pill" @click="timeshift.exit()">
+            <Radio class="size-3.5" aria-hidden="true" />回到直播
+          </button>
+        </div>
         <button type="button" class="player-button" :aria-label="paused ? '播放' : '暂停'" @click="togglePlay">
           <Play v-if="paused" class="size-5" fill="currentColor" aria-hidden="true" />
           <Pause v-else class="size-5" fill="currentColor" aria-hidden="true" />

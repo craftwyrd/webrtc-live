@@ -365,6 +365,14 @@ function createRecorder(config, { db, publisherOf, sourceUrl }) {
     };
   }
 
+  /** 房间正在进行的那场直播；观看页时移回看用 */
+  function current(roomId) {
+    const row = db
+      .prepare('SELECT * FROM broadcasts WHERE room_id = ? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1')
+      .get(roomId);
+    return row ? describe(row) : null;
+  }
+
   function describe(row) {
     return {
       id: row.id,
@@ -402,6 +410,7 @@ function createRecorder(config, { db, publisherOf, sourceUrl }) {
   return {
     sync,
     list,
+    current,
     settings: () => settings,
     updateSettings,
     roomEnabled,
