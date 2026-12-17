@@ -100,7 +100,8 @@ function variantName(base, tier) {
  * 观众人数：原流的观看连接要扣掉主播自己和每路转码的拉流，
  * 再加上各转码流的观众。
  */
-function audienceOf(streams, appName, base) {
+/** internal：服务端录制等内部拉原流的连接数，不算观众 */
+function audienceOf(streams, appName, base, internal = 0) {
   let viewers = 0;
   for (const item of streams) {
     if (item.app !== appName) continue;
@@ -108,7 +109,7 @@ function audienceOf(streams, appName, base) {
       const pullers = streams.filter(
         (other) => other.app === appName && parseVariant(other.name)?.base === base,
       ).length;
-      viewers += Math.max(0, (item.clients || 1) - 1 - pullers);
+      viewers += Math.max(0, (item.clients || 1) - 1 - pullers - internal);
     } else if (parseVariant(item.name)?.base === base) {
       viewers += Math.max(0, (item.clients || 1) - 1);
     }

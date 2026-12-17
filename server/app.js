@@ -16,6 +16,7 @@ const { registerChatRoutes, describeUploadError } = require('./routes/chat');
 const { registerMediaRoutes } = require('./routes/media');
 const { registerMonitorRoutes } = require('./routes/monitor');
 const { registerNatMapRoutes } = require('./routes/natmap');
+const { registerRecordingRoutes } = require('./routes/recordings');
 const { registerRoomRoutes } = require('./routes/rooms');
 const { registerVoiceRoutes } = require('./routes/voice');
 const { NatMapStore, RoomStore, VoiceModerationStore } = require('./stores');
@@ -65,11 +66,13 @@ function createApp(config = readConfig()) {
     srsStore: new NatMapStore(config.SRS_NATMAP_STATE_FILE),
     liveKitStore: new NatMapStore(config.LIVEKIT_NATMAP_STATE_FILE),
   });
-  registerRoomRoutes(app, { auth, roomStore: new RoomStore(db) });
+  const roomStore = new RoomStore(db);
+  registerRoomRoutes(app, { auth, roomStore });
   registerVoiceRoutes(app, { auth, config, moderationStore: new VoiceModerationStore(db) });
   registerChatRoutes(app, { config });
   registerMediaRoutes(app, { auth, config });
   registerMonitorRoutes(app, { auth, monitor });
+  registerRecordingRoutes(app, { auth, roomStore });
 
   // 前端单页应用
   app.use(express.static(DIST_DIR, { dotfiles: 'deny', fallthrough: true, immutable: true, maxAge: '1h' }));
@@ -140,6 +143,7 @@ function createServer(config) {
   server.on('close', () => {
     clearInterval(expiryTimer);
     app.locals.auth.transcoder.close();
+    app.locals.auth.recorder.close();
     app.locals.monitor.close();
     app.locals.db.close();
   });

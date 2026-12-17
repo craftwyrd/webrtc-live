@@ -29,6 +29,7 @@
     "better-sqlite3": "12.11.1",
     "dotenv": "16.6.1",
     "express": "5.1.0",
+    "hls.js": "1.7.5",
     "http-proxy-middleware": "3.0.7",
     "livekit-client": "^2.22.1",
     "livekit-server-sdk": "^2.18.0",

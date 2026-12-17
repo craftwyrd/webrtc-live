@@ -53,3 +53,33 @@ export function updateUser(id, changes) {
 export function deleteUser(id) {
   return request(`/api/admin/users/${path(id)}`, { method: 'DELETE' })
 }
+
+/** 开播记录，按开播时间倒序：{ broadcasts, nextBefore } */
+export function fetchBroadcasts({ room = '', before = '', limit = 30 } = {}) {
+  const query = new URLSearchParams({ limit: String(limit) })
+  if (room) query.set('room', room)
+  if (before) query.set('before', before)
+  return request(`/api/admin/broadcasts?${query}`, { session: true })
+}
+
+export function deleteRecording(id) {
+  return request(`/api/admin/broadcasts/${path(id)}/recording`, { method: 'DELETE' })
+}
+
+/** 录像回放的 HLS 列表地址（登录 Cookie 鉴权） */
+export function recordingPlaylistUrl(id) {
+  return `/api/admin/broadcasts/${path(id)}/media/index.m3u8`
+}
+
+/** 录制设置：{ retentionDays, storage: { usedBytes, freeBytes }, rooms: [{ id, app, stream, title, owner, enabled }] } */
+export function fetchRecordingSettings() {
+  return request('/api/admin/recording', { session: true })
+}
+
+export function saveRecordingSettings(settings) {
+  return request('/api/admin/recording', { method: 'PUT', body: settings })
+}
+
+export function setRoomRecording(app, stream, enabled) {
+  return request(`/api/admin/recording/rooms/${path(app)}/${path(stream)}`, { method: 'PUT', body: { enabled } })
+}

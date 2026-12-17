@@ -107,6 +107,7 @@ test.before(async () => {
   process.env.TRUST_PROXY = 'loopback';
   process.env.SRS_API_TOKEN = 'test-srs-api-secret';
   process.env.UPLOAD_DIR = path.join(testRoot, 'uploads');
+  process.env.RECORDING_DIR = path.join(testRoot, 'recordings');
   process.env.SRS_API_ORIGIN = `http://127.0.0.1:${fakeSrsPort}`;
   process.env.SRS_HTTP_ORIGIN = `http://127.0.0.1:${fakeSrsPort}`;
   process.env.SRS_RTC_EIP = '';
@@ -2412,6 +2413,153 @@ test('rate limits current-password guesses without changing the account password
   assert.equal(limited.status, 429);
   assert.ok(Number(limited.headers.get('retry-after')) > 0);
   await fixture.account('login', user.user.username);
+});
+
+test('records broadcast sessions and serves recordings only to administrators', async (t) => {
+  const { createServer } = require('../server/app');
+  const root = fs.mkdtempSync(path.join(testRoot, 'recording-'));
+  const config = readConfig({
+    ...process.env,
+    DATABASE_FILE: path.join(root, 'app.db'),
+    RECORDING_DIR: path.join(root, 'recordings'),
+    FFMPEG_PATH: path.join(root, 'missing-ffmpeg'),
+  });
+  const server = createServer(config);
+  await listen(server);
+  t.after(async () => {
+    liveStreams = [];
+    await close(server);
+  });
+  const recorder = server.listeners('request')[0].locals.auth.recorder;
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const send = (route, session, method = 'GET', body) =>
+    fetch(`${origin}${route}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(session ? { Cookie: session.cookie, 'X-CSRF-Token': session.csrf } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const login = async (mode, username, password = 'test-publisher-password-123') => {
+    const response = await send(`/api/auth/${mode}`, null, 'POST', { username, password });
+    assert.equal(response.status, mode === 'register' ? 201 : 200);
+    return { ...(await response.json()), cookie: response.headers.get('set-cookie').split(';')[0] };
+  };
+  const owner = await login('register', 'rec_host');
+  const administrator = await login('login', 'test_admin', 'test-admin-password-123');
+  const application = await send('/api/publish/requests', owner, 'POST', { reason: 'Recording test' });
+  assert.equal(application.status, 201);
+  const approval = await send(`/api/admin/requests/${(await application.json()).id}`, administrator, 'PATCH', {
+    decision: 'approved',
+    mode: 'permanent',
+  });
+  assert.equal(approval.status, 200);
+
+  assert.equal((await send('/api/admin/broadcasts', owner)).status, 403);
+  assert.equal((await send('/api/admin/recording/rooms/live/rec_host', owner, 'PUT', { enabled: true })).status, 403);
+  assert.equal((await send('/api/admin/recording/rooms/live/rec_host', administrator, 'PUT', {})).status, 400);
+  assert.equal(
+    (await send('/api/admin/recording/rooms/live/rec_host', administrator, 'PUT', { enabled: true })).status,
+    200,
+  );
+  const settings = await (await send('/api/admin/recording', administrator)).json();
+  assert.equal(settings.retentionDays, 7);
+  assert.deepEqual(
+    settings.rooms.find((room) => room.id === 'live/rec_host'),
+    {
+      id: 'live/rec_host',
+      app: 'live',
+      stream: 'rec_host',
+      owner: 'rec_host',
+      status: 'approved',
+      title: null,
+      enabled: true,
+    },
+  );
+
+  // 开播：记下主播和开播时间；FFmpeg 不可用时录制标记为失败
+  liveStreams = [
+    { id: 'stream-rec', app: 'live', name: 'rec_host', clients: 1, publish: { active: true, cid: 'rec-client' } },
+  ];
+  await recorder.sync(liveStreams);
+  await recorder.sync(liveStreams);
+  let listing = await (await send('/api/admin/broadcasts', administrator)).json();
+  assert.equal(listing.broadcasts.length, 1, 'one publish connection is one broadcast');
+  const [broadcast] = listing.broadcasts;
+  assert.equal(broadcast.roomId, 'live/rec_host');
+  assert.equal(broadcast.user.username, 'rec_host');
+  assert.equal(broadcast.live, true);
+  for (let attempt = 0; attempt < 40 && broadcast.recording !== 'failed'; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    listing = await (await send('/api/admin/broadcasts', administrator)).json();
+    Object.assign(broadcast, listing.broadcasts[0]);
+  }
+  assert.equal(broadcast.recording, 'failed');
+  assert.match(broadcast.recordError, /FFMPEG_PATH/);
+
+  // 下播
+  liveStreams = [];
+  await recorder.sync(liveStreams);
+  listing = await (await send('/api/admin/broadcasts', administrator)).json();
+  assert.equal(listing.broadcasts[0].live, false);
+  assert.ok(Date.parse(listing.broadcasts[0].endedAt) >= Date.parse(listing.broadcasts[0].startedAt));
+  assert.equal((await send('/api/admin/broadcasts?room=live/other', administrator)).status, 200);
+  assert.equal(
+    (await (await send('/api/admin/broadcasts?room=live/other', administrator)).json()).broadcasts.length,
+    0,
+  );
+  assert.equal((await send('/api/admin/broadcasts?limit=1000', administrator)).status, 400);
+
+  // 模拟一份录好的 HLS 录像
+  const directory = path.join(config.RECORDING_DIR, broadcast.id);
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(
+    path.join(directory, 'index.m3u8'),
+    '#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:6.0,\nseg00000.ts\n#EXT-X-ENDLIST\n',
+  );
+  fs.writeFileSync(path.join(directory, 'seg00000.ts'), Buffer.alloc(188, 0x47));
+  const writer = new Database(config.DATABASE_FILE);
+  writer.prepare("UPDATE broadcasts SET recording = 'ready', record_error = NULL WHERE id = ?").run(broadcast.id);
+  const media = `/api/admin/broadcasts/${broadcast.id}/media`;
+  assert.equal((await send(`${media}/index.m3u8`)).status, 401);
+  assert.equal((await send(`${media}/index.m3u8`, owner)).status, 403);
+  const playlist = await send(`${media}/index.m3u8`, administrator);
+  assert.equal(playlist.status, 200);
+  assert.match(playlist.headers.get('content-type'), /mpegurl/);
+  assert.match(await playlist.text(), /seg00000\.ts/);
+  const segment = await send(`${media}/seg00000.ts`, administrator);
+  assert.equal(segment.status, 200);
+  assert.equal((await segment.arrayBuffer()).byteLength, 188);
+  for (const name of ['..%2F..%2Fapp.db', 'notes.txt', 'seg1.ts'])
+    assert.equal((await send(`${media}/${name}`, administrator)).status, 404, name);
+
+  assert.equal((await send(`/api/admin/broadcasts/${broadcast.id}/recording`, owner, 'DELETE')).status, 403);
+  assert.equal((await send(`/api/admin/broadcasts/${broadcast.id}/recording`, administrator, 'DELETE')).status, 200);
+  assert.equal(fs.existsSync(directory), false);
+  assert.equal((await send(`${media}/index.m3u8`, administrator)).status, 404);
+
+  // 超过保留天数的录像自动清理，开播记录保留
+  const old = path.join(config.RECORDING_DIR, '00000000-0000-4000-8000-000000000001');
+  fs.mkdirSync(old, { recursive: true });
+  const longAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+  writer
+    .prepare(
+      `INSERT INTO broadcasts (id, room_id, app, stream, client_id, started_at, last_seen_at, ended_at, recording, record_bytes)
+       VALUES ('00000000-0000-4000-8000-000000000001', 'live/rec_host', 'live', 'rec_host', 'old-client', ?, ?, ?, 'ready', 100)`,
+    )
+    .run(longAgo, longAgo, longAgo);
+  writer.close();
+  assert.equal((await send('/api/admin/recording', administrator, 'PUT', { retentionDays: 0 })).status, 400);
+  const retention = await send('/api/admin/recording', administrator, 'PUT', { retentionDays: 3 });
+  assert.equal(retention.status, 200);
+  assert.equal((await retention.json()).storage.usedBytes, 0);
+  assert.equal(fs.existsSync(old), false);
+  listing = await (await send('/api/admin/broadcasts', administrator)).json();
+  assert.deepEqual(
+    listing.broadcasts.map((item) => item.recording),
+    ['deleted', 'deleted'],
+  );
 });
 
 async function obsFixture(t) {

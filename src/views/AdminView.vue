@@ -5,6 +5,7 @@ import { ClipboardCheck, House, Radio, Users } from '@lucide/vue'
 import { fetchUsers } from '@/api/admin'
 import { fetchRooms } from '@/api/rooms'
 import UiTabs from '@/components/ui/UiTabs.vue'
+import BroadcastsPanel from '@/features/admin/BroadcastsPanel.vue'
 import MonitorPanel from '@/features/admin/MonitorPanel.vue'
 import RequestsPanel from '@/features/admin/RequestsPanel.vue'
 import RoomsPanel from '@/features/admin/RoomsPanel.vue'
@@ -12,7 +13,7 @@ import StreamsPanel from '@/features/admin/StreamsPanel.vue'
 import UsersPanel from '@/features/admin/UsersPanel.vue'
 import { useModeration } from '@/features/admin/useModeration'
 
-const SECTIONS = ['overview', 'monitor', 'requests', 'users', 'rooms']
+const SECTIONS = ['overview', 'broadcasts', 'monitor', 'requests', 'users', 'rooms']
 
 const route = useRoute()
 const router = useRouter()
@@ -26,6 +27,7 @@ const section = computed({
 
 const tabs = computed(() => [
   { value: 'overview', label: '直播概览' },
+  { value: 'broadcasts', label: '开播记录' },
   { value: 'monitor', label: '负载监控' },
   { value: 'requests', label: '推流审批', count: moderation.pendingCount.value || null },
   { value: 'users', label: '用户管理' },
@@ -89,6 +91,10 @@ onMounted(async () => {
           </button>
         </div>
         <StreamsPanel class="mt-6" :moderation="moderation" />
+      </template>
+
+      <template #broadcasts>
+        <BroadcastsPanel />
       </template>
 
       <template #monitor>

@@ -5,7 +5,9 @@ const express = require('express');
 const { AuthStore, ticketActive } = require('./auth-store');
 const { installRoomAccess } = require('./room-access');
 const { installOverlayTokens } = require('./overlay-tokens');
+const { createRecorder } = require('./recorder');
 const { createTranscoder } = require('./transcoder');
+const { logError } = require('./lib/log');
 const { audienceOf, parseVariant } = require('./lib/variants');
 
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -42,6 +44,7 @@ function segment(value) {
 function installAuth(app, config, db) {
   const store = new AuthStore(db, config);
   const transcoder = createTranscoder(config, { liveStreams, db });
+  const recorder = createRecorder(config, { db, publisherOf, sourceUrl: transcoder.sourceUrl });
   const json = express.json({ limit: '8kb' });
   const attempts = new Map();
   const registerLimit = config.REGISTER_LIMIT_PER_IP;
@@ -586,7 +589,11 @@ function installAuth(app, config, db) {
           stream: grant.stream,
           permanent: grant.mode === 'permanent',
           live: snapshot.available ? Boolean(stream) : null,
-          viewers: snapshot.available ? (stream ? audienceOf(snapshot.streams, grant.app, grant.stream) : 0) : null,
+          viewers: snapshot.available
+            ? stream
+              ? audienceOf(snapshot.streams, grant.app, grant.stream, recorder.pullers(grant.app, grant.stream))
+              : 0
+            : null,
         };
       });
     // Include administrator streams into reserved rooms without transferring the room.
@@ -602,7 +609,7 @@ function installAuth(app, config, db) {
           stream: stream.name,
           permanent: false,
           live: true,
-          viewers: audienceOf(snapshot.streams, stream.app, stream.name),
+          viewers: audienceOf(snapshot.streams, stream.app, stream.name, recorder.pullers(stream.app, stream.name)),
         });
       }
     }
@@ -819,6 +826,12 @@ function installAuth(app, config, db) {
       }
       await verifyTicket(params.get('publish_token'), segment(body.app), segment(body.stream), true, clientId);
       response.json({ code: 0 });
+      // SRS 收到放行后流才出现在直播列表里，稍等一下再记开播，不必等下一轮定时检查
+      setTimeout(() => {
+        liveStreams()
+          .then((streams) => recorder.sync(streams))
+          .catch(() => {});
+      }, 1500).unref();
     }),
   );
 
@@ -913,7 +926,8 @@ function installAuth(app, config, db) {
               roomId: id,
               app: item.app,
               stream: item.name,
-              clients: audienceOf(streams, item.app, item.name),
+              clients: audienceOf(streams, item.app, item.name, recorder.pullers(item.app, item.name)),
+              recording: recorder.roomEnabled(id),
               visibility: access.policy(state, id).visibility,
               kbps: item.kbps?.recv_30s || 0,
               grant: grant ? describe(grant, state) : null,
@@ -959,6 +973,7 @@ function installAuth(app, config, db) {
     enforcing = true;
     try {
       const streams = await liveStreams();
+      await recorder.sync(streams).catch((error) => logError(`Broadcast sync: ${error.message}`));
       for (const stream of streams) {
         // 转码流随原流结束，由转码模块管理
         if (parseVariant(stream.name)) continue;
@@ -1015,8 +1030,34 @@ function installAuth(app, config, db) {
     liveStreams,
     transcoder,
   });
+  /** 推流连接对应的账号；没有连接记录时按房间授权推断 */
+  async function publisherOf(stream) {
+    const state = await store.read();
+    const id = roomId(stream.app, stream.name);
+    const recorded = state.publishers[stream.publish?.cid];
+    const userId = recorded?.roomId === id ? recorded.userId : state.grants.find((item) => item.roomId === id)?.userId;
+    const user = state.users.find((item) => item.id === userId);
+    return user ? { id: user.id, username: user.username } : null;
+  }
+
+  /** 已授权推流的房间及其主播，录制设置页列出这些房间 */
+  async function grantedRooms() {
+    const state = await store.read();
+    return state.grants
+      .filter((grant) => grant.status !== 'rejected')
+      .map((grant) => ({
+        id: grant.roomId,
+        app: grant.app,
+        stream: grant.stream,
+        owner: state.users.find((user) => user.id === grant.userId)?.username || null,
+        status: grant.status,
+      }));
+  }
+
   return {
     transcoder,
+    recorder,
+    grantedRooms,
     srsRequest,
     requireUser,
     requireAdmin,

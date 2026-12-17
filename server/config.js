@@ -137,6 +137,9 @@ function readConfig(environment = process.env) {
     TRANSCODE_MAX_JOBS: parseCount(text('TRANSCODE_MAX_JOBS') || '3', 'TRANSCODE_MAX_JOBS', 1),
     TRANSCODE_IDLE_SECONDS: parseCount(text('TRANSCODE_IDLE_SECONDS') || '60', 'TRANSCODE_IDLE_SECONDS', 10),
     FFMPEG_PATH: text('FFMPEG_PATH') || 'ffmpeg',
+    // 直播录像（HLS 片段）的保存目录与同时录制路数上限；哪些房间录制在管理后台设置
+    RECORDING_DIR: stateFile('RECORDING_DIR', 'recordings'),
+    RECORDING_MAX_JOBS: parseCount(text('RECORDING_MAX_JOBS') || '4', 'RECORDING_MAX_JOBS', 1),
     // 未单独配置时跟随 SRS_API_ORIGIN 的主机，避免容器或独立 SRS 部署时连到本机
     SRS_RTMP_ORIGIN: parseRtmpOrigin(
       text('SRS_RTMP_ORIGIN') || `rtmp://${new URL(srsApiOrigin).hostname}:1935`,

@@ -123,7 +123,7 @@ function createTranscoder(config, { liveStreams, db }) {
   function start(appName, base, tier, key) {
     const output = variantName(base, tier.id);
     const args = ffmpegArguments({
-      input: `${config.SRS_RTMP_ORIGIN}/${appName}/${base}?play_token=${internalToken}`,
+      input: sourceUrl(appName, base),
       output: `${config.SRS_RTMP_ORIGIN}/${appName}/${output}?publish_token=${internalToken}`,
       tier,
       preset: settings.preset,
@@ -282,6 +282,11 @@ function createTranscoder(config, { liveStreams, db }) {
     };
   }
 
+  /** 服务端内部拉原流的 RTMP 地址（录制也用它，SRS 回调按内部令牌放行） */
+  function sourceUrl(appName, stream) {
+    return `${config.SRS_RTMP_ORIGIN}/${appName}/${stream}?play_token=${internalToken}`;
+  }
+
   function isInternalToken(token) {
     return typeof token === 'string' && token === internalToken;
   }
@@ -307,6 +312,7 @@ function createTranscoder(config, { liveStreams, db }) {
     sampleCpu,
     snapshot,
     isInternalToken,
+    sourceUrl,
     parseVariant,
     close,
   };

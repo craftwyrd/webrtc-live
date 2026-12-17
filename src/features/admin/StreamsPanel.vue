@@ -88,6 +88,7 @@ async function kick() {
             <UiBadge :tone="stream.visibility === 'private' ? 'lilac' : 'pink'">
               {{ stream.visibility === 'private' ? '私密' : '公开' }}
             </UiBadge>
+            <UiBadge v-if="stream.recording" tone="mint">录制中</UiBadge>
           </div>
           <p class="mt-1 text-xs text-muted">{{ grantSummary(stream) }}</p>
         </div>
