@@ -29,6 +29,8 @@ import { useDanmu } from './useDanmu'
 
 const VOLUME_STORAGE_KEY = 'craftwyrd-live.player-volume'
 const CONTROLS_IDLE_DELAY = 3000
+// 全屏时更快隐藏控制栏，减少对画面的遮挡
+const CONTROLS_IDLE_DELAY_FULLSCREEN = 1500
 
 const { room, player, playback } = useWatchContext()
 const { toast } = useToast()
@@ -46,6 +48,8 @@ const hearts = ref([])
 const fullscreen = ref(false)
 const webFullscreen = ref(false)
 const controlsVisible = ref(true)
+const qualityMenuOpen = ref(false)
+const lineMenuOpen = ref(false)
 let idleTimer = null
 let heartId = 0
 
@@ -57,6 +61,9 @@ const {
 } = useDanmu(room.messages, () => danmuEnabled.value && playback.isLive.value)
 
 const isLive = playback.isLive
+const menuOpen = computed(() => qualityMenuOpen.value || lineMenuOpen.value)
+// 原生全屏只渲染全屏元素内部，菜单弹层要挂到舞台里
+const menuTarget = computed(() => (fullscreen.value ? stage.value : 'body'))
 const showPausedOverlay = computed(() => isLive.value && paused.value)
 const volumeIcon = computed(() =>
   muted.value || volume.value === 0 ? VolumeX : volume.value < 0.5 ? Volume1 : Volume2,
@@ -82,6 +89,9 @@ watch(isLive, (live) => {
     controlsVisible.value = true
     clearDanmu()
   }
+})
+watch(menuOpen, (open) => {
+  if (!open) showControls()
 })
 watch(volume, (value) => {
   if (video.value) video.value.volume = value
@@ -142,11 +152,12 @@ function showControls() {
   controlsVisible.value = true
   window.clearTimeout(idleTimer)
   if (!isLive.value) return
+  const delay = fullscreen.value || webFullscreen.value ? CONTROLS_IDLE_DELAY_FULLSCREEN : CONTROLS_IDLE_DELAY
   idleTimer = window.setTimeout(() => {
-    if (!controls.value?.contains(document.activeElement) && !controls.value?.matches(':hover')) {
-      controlsVisible.value = false
-    }
-  }, CONTROLS_IDLE_DELAY)
+    // 鼠标点击留下的焦点不算，只有键盘焦点或正在输入弹幕时才保持显示
+    if (menuOpen.value || controls.value?.matches(':hover, :has(:focus-visible)')) showControls()
+    else controlsVisible.value = false
+  }, delay)
 }
 
 /* ── 全屏 ── */
@@ -258,8 +269,9 @@ defineExpose({ exitAllFullscreen })
     <div
       ref="stage"
       :class="[
-        'group/stage relative overflow-hidden bg-[#2e1e2a] [container-type:inline-size]',
-        webFullscreen ? 'fixed inset-0 z-50 rounded-none' : 'aspect-video rounded-3xl',
+        'group/stage overflow-hidden bg-[#2e1e2a] [container-type:inline-size]',
+        // relative 与 fixed 不能同时出现：生成的 CSS 中 relative 在后，会覆盖 fixed
+        webFullscreen ? 'fixed inset-0 z-50 rounded-none' : 'relative aspect-video rounded-3xl',
         fullscreen && 'rounded-none',
         isLive && !controlsVisible && 'cursor-none',
       ]"
@@ -355,7 +367,7 @@ defineExpose({ exitAllFullscreen })
         :class="[
           'absolute inset-x-2.5 bottom-2.5 flex flex-wrap items-center gap-1.5 rounded-[22px] bg-white/90 px-2.5 py-2 shadow-[0_6px_18px_rgb(0_0_0/0.15)] backdrop-blur-md transition duration-200',
           !controlsVisible &&
-            'pointer-events-none translate-y-2 opacity-0 focus-within:pointer-events-auto focus-within:translate-y-0 focus-within:opacity-100',
+            'pointer-events-none translate-y-2 opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:translate-y-0 has-[:focus-visible]:opacity-100',
         ]"
         @focusin="showControls"
       >
@@ -383,7 +395,8 @@ defineExpose({ exitAllFullscreen })
             placeholder="发条弹幕吧～"
             class="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
           />
-          <button type="submit" class="btn btn-candy btn-sm !min-h-[30px]" :disabled="!danmuText.trim()">
+          <!-- 糖果按钮底部有 4px 投影，上移一半让整体视觉居中 -->
+          <button type="submit" class="btn btn-candy btn-sm mb-1 !min-h-[30px]" :disabled="!danmuText.trim()">
             <Send class="size-3.5" aria-hidden="true" />发送
           </button>
         </form>
@@ -395,7 +408,13 @@ defineExpose({ exitAllFullscreen })
           弹幕 {{ danmuEnabled ? '开' : '关' }}
         </button>
 
-        <UiMenu v-if="playback.qualityOptions.value.length > 1" side="top" align="end">
+        <UiMenu
+          v-if="playback.qualityOptions.value.length > 1"
+          v-model:open="qualityMenuOpen"
+          side="top"
+          align="end"
+          :to="menuTarget"
+        >
           <template #trigger>
             <button type="button" class="player-pill" aria-label="切换画质">
               <Gauge class="size-3.5" aria-hidden="true" />{{ playback.qualityLabel.value }}
@@ -416,7 +435,7 @@ defineExpose({ exitAllFullscreen })
           </DropdownMenuRadioGroup>
         </UiMenu>
 
-        <UiMenu side="top" align="end">
+        <UiMenu v-model:open="lineMenuOpen" side="top" align="end" :to="menuTarget">
           <template #trigger>
             <button type="button" class="player-pill" aria-label="切换线路">
               <Route class="size-3.5" aria-hidden="true" />{{ playback.lineLabel.value }}

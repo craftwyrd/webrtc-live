@@ -6,6 +6,8 @@ const open = defineModel('open', { type: Boolean, default: false })
 defineProps({
   align: { type: String, default: 'end' },
   side: { type: String, default: 'bottom' },
+  /** 弹层挂载位置；元素全屏时需挂到全屏元素内，否则不可见 */
+  to: { type: [String, Object], default: 'body' },
 })
 </script>
 
@@ -14,7 +16,7 @@ defineProps({
     <DropdownMenuTrigger as-child>
       <slot name="trigger" />
     </DropdownMenuTrigger>
-    <DropdownMenuPortal>
+    <DropdownMenuPortal :to="to">
       <DropdownMenuContent
         :align="align"
         :side="side"
