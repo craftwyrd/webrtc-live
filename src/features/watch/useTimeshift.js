@@ -113,18 +113,19 @@ export function useTimeshift({ app, stream, enabled, onError }) {
     element.addEventListener('timeupdate', sync)
     element.addEventListener('durationchange', sync)
     element.addEventListener('progress', sync)
-    // Safari 原生支持 HLS；其他浏览器按需加载 hls.js
-    if (element.canPlayType('application/vnd.apple.mpegurl')) {
-      element.addEventListener('loadedmetadata', () => (element.currentTime = start), { once: true })
-      element.src = url
-      play()
-      return
-    }
+    // 优先用 hls.js：新版 Chrome 也自带 HLS，但会把录制中的列表当纯直播，跳不到指定位置；
+    // 只有不支持 MSE 的浏览器（iPhone Safari）才用原生播放
     const { default: Hls } = await import('hls.js')
     if (current !== generation) return
     if (!Hls.isSupported()) {
-      exit()
-      onError('当前浏览器不支持回看，请换用新版 Chrome、Edge 或 Safari')
+      if (!element.canPlayType('application/vnd.apple.mpegurl')) {
+        exit()
+        onError('当前浏览器不支持回看，请换用新版 Chrome、Edge 或 Safari')
+        return
+      }
+      element.addEventListener('loadedmetadata', () => (element.currentTime = start), { once: true })
+      element.src = url
+      play()
       return
     }
     hls = new Hls({ startPosition: start })

@@ -32,14 +32,14 @@ async function load() {
   const element = video.value
   if (!element || !props.broadcast) return
   const url = recordingPlaylistUrl(props.broadcast.id)
-  // Safari 原生支持 HLS；其他浏览器按需加载 hls.js，不影响其他页面的体积
-  if (element.canPlayType('application/vnd.apple.mpegurl')) {
-    element.src = url
-    return
-  }
+  // 优先用 hls.js（按需加载）：新版 Chrome 也自带 HLS，但会把录制中的列表当纯直播，
+  // 没有进度条、拖不动；只有不支持 MSE 的浏览器（iPhone Safari）才用原生播放
   const { default: Hls } = await import('hls.js')
+  // 加载期间对话框被关掉了
+  if (!open.value || video.value !== element) return
   if (!Hls.isSupported()) {
-    error.value = '当前浏览器不支持 HLS 回放，请换用新版 Chrome、Edge 或 Safari'
+    if (element.canPlayType('application/vnd.apple.mpegurl')) element.src = url
+    else error.value = '当前浏览器不支持 HLS 回放，请换用新版 Chrome、Edge 或 Safari'
     return
   }
   // 录制中的录像从头播放，而不是跳到最新位置
