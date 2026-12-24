@@ -1,7 +1,20 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Ellipsis, Headphones, Heart, LoaderCircle, LockKeyhole, Play, RefreshCw, VolumeX, X } from '@lucide/vue'
+import {
+  Ellipsis,
+  Headphones,
+  Heart,
+  LoaderCircle,
+  LockKeyhole,
+  Maximize,
+  Minimize,
+  Pause,
+  Play,
+  RefreshCw,
+  VolumeX,
+  X,
+} from '@lucide/vue'
 import { useKeyboardInset } from '@/composables/useKeyboardInset'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useToast } from '@/composables/useToast'
@@ -14,6 +27,7 @@ import MobileChatBar from './MobileChatBar.vue'
 import MobileChatFeed from './MobileChatFeed.vue'
 import MobileMoreSheet from './MobileMoreSheet.vue'
 import MobilePlayerBar from './MobilePlayerBar.vue'
+import MobileTimeline from './MobileTimeline.vue'
 import StageEffects from './StageEffects.vue'
 import VoiceDock from './VoiceDock.vue'
 import { useWatchContext } from './context'
@@ -68,6 +82,8 @@ const controls = usePlayerControls({ video, replayVideo, showDanmu: () => landsc
 const {
   silent,
   paused,
+  volumeIcon,
+  showTimeline,
   showPausedOverlay,
   overlay,
   danmuEnabled,
@@ -320,8 +336,6 @@ defineExpose({ reset })
           <MobilePlayerBar
             class="pointer-events-auto bg-linear-to-t from-black/60 to-transparent px-1.5 pt-6 pb-1"
             :controls="controls"
-            :can-fullscreen="landscape || !coverScreen"
-            :fullscreen="immersive"
             @toggle-fullscreen="toggleLandscape"
             @pointerdown.capture="holdControls"
             @pointerup.capture="scheduleHide"
@@ -407,42 +421,69 @@ defineExpose({ reset })
             :class="[
               'bar-bottom absolute inset-x-0 bottom-(--keyboard) flex flex-col justify-end gap-2.5',
               landscape ? 'h-auto' : coverScreen || keyboardInset ? 'h-[42%]' : 'chat-below-stage',
+              landscape && 'flat',
             ]"
+            @pointerdown.capture="holdControls"
+            @pointerup.capture="scheduleHide"
+            @pointercancel.capture="scheduleHide"
           >
             <MobileChatFeed v-show="!landscape" ref="feed" class="pointer-events-auto w-[80%]" />
 
             <!-- 画面铺满时操作条放在输入栏上方，避免和聊天重叠 -->
             <MobilePlayerBar
-              v-if="coverScreen && showControls"
+              v-if="coverScreen && !landscape && showControls"
               class="pointer-events-auto -mx-2 -my-1.5"
               :controls="controls"
-              :can-fullscreen="landscape || !coverScreen"
-              :fullscreen="immersive"
-              @toggle-fullscreen="toggleLandscape"
-              @pointerdown.capture="holdControls"
-              @pointerup.capture="scheduleHide"
-              @pointercancel.capture="scheduleHide"
+              :can-fullscreen="false"
+            />
+
+            <!-- 横屏时进度条单独一行，其余操作和输入框并成一行 -->
+            <MobileTimeline
+              v-if="landscape && showTimeline && showControls && !typing"
+              :controls="controls"
+              class="pointer-events-auto px-1"
             />
 
             <MobileChatBar
               ref="chatBar"
               v-model:typing="typing"
-              class="pointer-events-auto"
+              :flat="landscape"
+              :class="['pointer-events-auto', landscape && !typing && '-mx-2 -mt-1.5']"
               @sent="feed?.scrollToBottom(true)"
             >
+              <template v-if="landscape && isLive" #leading>
+                <button type="button" class="round-button" :aria-label="paused ? '播放' : '暂停'" @click="togglePlay">
+                  <Play v-if="paused" class="size-6" fill="currentColor" aria-hidden="true" />
+                  <Pause v-else class="size-6" fill="currentColor" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  class="round-button"
+                  :aria-label="silent ? '打开声音' : '静音'"
+                  @click="toggleMute"
+                >
+                  <component :is="volumeIcon" class="size-5" aria-hidden="true" />
+                </button>
+              </template>
               <button
                 v-if="landscape"
                 type="button"
-                :class="['round-button text-[13px] font-bold', danmuEnabled && '!bg-pink-300 text-candy']"
+                class="round-button"
                 aria-label="弹幕"
                 :aria-pressed="danmuEnabled"
                 @click="danmuEnabled = !danmuEnabled"
               >
-                弹
+                <span
+                  :class="[
+                    'grid size-6 place-items-center rounded-md border-2 text-xs font-bold',
+                    danmuEnabled ? 'border-pink-300 bg-pink-300 text-candy' : 'border-white/60 text-white/60',
+                  ]"
+                  >弹</span
+                >
               </button>
               <button
                 type="button"
-                :class="['round-button', voice.active.value && '!bg-mint text-mint-ink']"
+                :class="['round-button', voice.active.value && '!bg-mint !text-mint-ink']"
                 :aria-label="voice.active.value ? '语音房（已加入）' : '语音房'"
                 @click="voiceOpen = true"
               >
@@ -459,6 +500,16 @@ defineExpose({ reset })
                 @click="sendHeart(heartButton)"
               >
                 <Heart class="size-5 text-pink-400" fill="currentColor" aria-hidden="true" />
+              </button>
+              <button
+                v-if="landscape && isLive"
+                type="button"
+                class="round-button"
+                :aria-label="immersive ? '退出全屏' : '全屏'"
+                @click="toggleLandscape"
+              >
+                <Minimize v-if="immersive" class="size-5" aria-hidden="true" />
+                <Maximize v-else class="size-5" aria-hidden="true" />
               </button>
             </MobileChatBar>
           </div>
@@ -538,6 +589,10 @@ defineExpose({ reset })
 
 .round-button {
   @apply grid size-11 flex-none place-items-center rounded-full bg-black/35 active:bg-black/55;
+}
+
+.flat .round-button {
+  @apply bg-transparent active:bg-white/20;
 }
 
 .chrome-enter-active,

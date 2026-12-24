@@ -5,8 +5,13 @@ import { CHAT_TEXT_MAX_LENGTH } from '@/composables/useWatchRoom'
 import { useWatchContext } from './context'
 import { useChatComposer } from './useChatComposer'
 
-/** 手机直播间的底部栏：平时右侧是快捷按钮（默认插槽），输入时换成发送按钮 */
+/** 手机直播间的底部栏：平时左右是快捷按钮（leading 与默认插槽），输入时只留发送按钮 */
 const typing = defineModel('typing', { type: Boolean, default: false })
+defineProps({
+  /** 横屏时和播放按钮排成一行，不再给每个按钮加底色 */
+  flat: { type: Boolean, default: false },
+})
+
 const emit = defineEmits(['sent'])
 
 const { room } = useWatchContext()
@@ -31,9 +36,13 @@ defineExpose({ clear: clearImageDraft })
         <X class="size-4" aria-hidden="true" />
       </button>
     </div>
-    <div class="flex items-center gap-2">
+    <div :class="['flex items-center', flat && !composing ? 'gap-0.5' : 'gap-2']">
+      <slot v-if="!composing" name="leading" />
       <div
-        class="flex h-11 min-w-0 flex-1 items-center rounded-full bg-black/35 pl-4 focus-within:bg-black/55 focus-within:ring-2 focus-within:ring-pink-300"
+        :class="[
+          'flex min-w-0 flex-1 items-center rounded-full pl-4 focus-within:bg-black/55 focus-within:ring-2 focus-within:ring-pink-300',
+          flat ? 'mx-1.5 h-10 bg-white/18' : 'h-11 bg-black/35',
+        ]"
       >
         <!-- 字号不能小于 16px，否则 iOS 聚焦时会放大整个页面 -->
         <input
