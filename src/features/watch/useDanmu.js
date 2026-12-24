@@ -1,6 +1,6 @@
 import { ref, watch } from 'vue'
 
-const LANES = 6
+export const DANMU_LANES = 6
 const MAX_ACTIVE = 30
 
 /**
@@ -22,7 +22,7 @@ export function useDanmu(messages, enabled) {
           message.contentType === 'image' ? (message.text ? `[图片] ${message.text}` : '[图片]') : message.text
         if (!text) continue
         items.value = [...items.value.slice(-MAX_ACTIVE + 1), { key: `${message.id}-${lane}`, message, text, lane }]
-        lane = (lane + 1) % LANES
+        lane = (lane + 1) % DANMU_LANES
       }
     },
   )
@@ -35,5 +35,5 @@ export function useDanmu(messages, enabled) {
     items.value = []
   }
 
-  return { items, remove, clear, lanes: LANES }
+  return { items, remove, clear }
 }

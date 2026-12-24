@@ -17,109 +17,68 @@ import {
   Send,
   SquareArrowOutUpRight,
   SquareArrowUpLeft,
-  Volume1,
-  Volume2,
-  VolumeX,
 } from '@lucide/vue'
-import { useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
-import { burstFrom } from '@/lib/fx'
-import { formatDuration } from '@/lib/format'
 import { CHAT_TEXT_MAX_LENGTH } from '@/composables/useWatchRoom'
 import UiMenu from '@/components/ui/UiMenu.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import { useWatchContext } from './context'
-import { useDanmu } from './useDanmu'
-import { LIVE_EDGE_SECONDS, useTimeshift } from './useTimeshift'
+import StageEffects from './StageEffects.vue'
+import { usePlayerControls } from './usePlayerControls'
 
-const VOLUME_STORAGE_KEY = 'craftwyrd-live.player-volume'
 const CONTROLS_IDLE_DELAY = 3000
 // 全屏时更快隐藏控制栏，减少对画面的遮挡
 const CONTROLS_IDLE_DELAY_FULLSCREEN = 1500
 
-const { room, player, playback } = useWatchContext()
+const { room, playback } = useWatchContext()
 const { toast } = useToast()
-const { isAdmin } = useAuth()
 
 const stage = ref(null)
 const video = ref(null)
 const replayVideo = ref(null)
 const controls = ref(null)
 const heartButton = ref(null)
-const paused = ref(true)
-const volume = ref(readStoredVolume())
-const muted = ref(false)
-const danmuEnabled = ref(true)
 const danmuText = ref('')
-const hearts = ref([])
 const fullscreen = ref(false)
 const webFullscreen = ref(false)
 const controlsVisible = ref(true)
 const qualityMenuOpen = ref(false)
 const lineMenuOpen = ref(false)
-/** 拖动进度条时的临时位置，松手后才真正跳转 */
-const scrubbing = ref(null)
 let idleTimer = null
-let heartId = 0
-
-const {
-  items: danmuItems,
-  remove: removeDanmu,
-  clear: clearDanmu,
-  lanes,
-} = useDanmu(room.messages, () => danmuEnabled.value && playback.isLive.value)
 
 const isLive = playback.isLive
-// 时移回看暂时只开放给管理员
-const timeshift = useTimeshift({
-  app: playback.app,
-  stream: playback.stream,
-  enabled: computed(() => isAdmin.value && isLive.value),
-  onError: (message) => toast.error(message),
-})
-const replaying = timeshift.active
-const showTimeline = computed(() => timeshift.available.value || replaying.value)
-const timelineValue = computed({
-  get: () => scrubbing.value ?? timeshift.current.value,
-  set: (value) => (scrubbing.value = value),
-})
-const timelineLabel = computed(() => {
-  if (scrubbing.value !== null) {
-    const behind = timeshift.duration.value - scrubbing.value
-    return behind <= LIVE_EDGE_SECONDS ? '直播' : `-${formatDuration(behind)}`
-  }
-  return replaying.value ? `-${formatDuration(timeshift.behind.value)}` : '直播'
-})
-/** 正在出声、响应播放按钮的那个画面 */
-const activeVideo = computed(() => (replaying.value ? replayVideo.value : video.value))
+const {
+  volume,
+  muted,
+  volumeIcon,
+  paused,
+  showPausedOverlay,
+  overlay,
+  danmuEnabled,
+  danmuItems,
+  removeDanmu,
+  clearDanmu,
+  hearts,
+  removeHeart,
+  timeshift,
+  replaying,
+  showTimeline,
+  timelineValue,
+  timelineLabel,
+  commitTimeline,
+  togglePlay,
+  syncPaused,
+  toggleMute,
+  sendHeart,
+  changeLine,
+  changeQuality,
+} = usePlayerControls({ video, replayVideo })
+
 const menuOpen = computed(() => qualityMenuOpen.value || lineMenuOpen.value)
 // 原生全屏只渲染全屏元素内部，菜单弹层要挂到舞台里
 const menuTarget = computed(() => (fullscreen.value ? stage.value : 'body'))
-const showPausedOverlay = computed(() => isLive.value && paused.value)
-const volumeIcon = computed(() =>
-  muted.value || volume.value === 0 ? VolumeX : volume.value < 0.5 ? Volume1 : Volume2,
-)
-const overlay = computed(() => {
-  if (playback.isConnecting.value) {
-    return { title: '正在连接直播…', text: player.message.value, kao: '(っ˘ω˘ς )' }
-  }
-  if (player.state.value === 'error' || playback.error.value) {
-    return { title: '连接断开了', text: playback.error.value || player.message.value, kao: '(｡•́︿•̀｡)', retry: true }
-  }
-  if (['failed', 'disconnected'].includes(player.state.value)) {
-    return { title: '信号不太好', text: '可以试试重新连接，或者换条线路', kao: '(｡•́︿•̀｡)', retry: true }
-  }
-  return { title: '准备好就开始吧', text: '点下面的按钮连接直播信号', kao: '(๑•̀ㅂ•́)و✧' }
-})
 
-watch(video, (element) => player.attachVideo(element))
-watch(replaying, (active) => {
-  // 回看时直播画面继续在底下接收，只是静音，回到直播时无需重连
-  if (video.value) video.value.muted = active || muted.value
-  if (!active && video.value?.paused) video.value.play().catch(() => {})
-  paused.value = activeVideo.value?.paused ?? true
-  showControls()
-})
+watch(replaying, showControls)
 watch(isLive, (live) => {
   if (live) showControls()
   else {
@@ -131,22 +90,8 @@ watch(isLive, (live) => {
 watch(menuOpen, (open) => {
   if (!open) showControls()
 })
-watch(volume, (value) => {
-  if (video.value) video.value.volume = value
-  if (replayVideo.value) replayVideo.value.volume = value
-  if (value > 0 && muted.value) setMuted(false)
-  try {
-    window.localStorage.setItem(VOLUME_STORAGE_KEY, String(value))
-  } catch {
-    // 忽略存储失败
-  }
-})
 
 onMounted(() => {
-  player.attachVideo(video.value)
-  video.value.volume = volume.value
-  replayVideo.value.volume = volume.value
-  timeshift.attach(replayVideo.value)
   document.addEventListener('fullscreenchange', syncFullscreen)
   document.addEventListener('keydown', handleKeydown)
 })
@@ -157,43 +102,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', handleKeydown)
   setWebFullscreen(false)
 })
-
-function readStoredVolume() {
-  try {
-    const stored = Number(window.localStorage.getItem(VOLUME_STORAGE_KEY))
-    return Number.isFinite(stored) && stored >= 0 && stored <= 1 ? stored : 0.8
-  } catch {
-    return 0.8
-  }
-}
-
-/* ── 播放控制 ── */
-function togglePlay() {
-  const element = activeVideo.value
-  if (!element) return
-  if (element.paused) element.play().catch(() => toast.error('浏览器阻止了播放，请再点一次'))
-  else element.pause()
-}
-
-/** 两个画面的播放事件都会到这里，只认当前显示的那个 */
-function syncPaused(event) {
-  if (event.target === activeVideo.value) paused.value = event.target.paused
-}
-
-function setMuted(value) {
-  muted.value = value
-  if (video.value) video.value.muted = value || replaying.value
-  if (replayVideo.value) replayVideo.value.muted = value
-}
-
-function toggleMute() {
-  if (muted.value || volume.value === 0) {
-    if (volume.value === 0) volume.value = 0.5
-    setMuted(false)
-  } else {
-    setMuted(true)
-  }
-}
 
 /* ── 控制栏自动隐藏 ── */
 function showControls() {
@@ -210,8 +118,7 @@ function showControls() {
 
 /* ── 时移回看 ── */
 function commitSeek(value) {
-  scrubbing.value = null
-  timeshift.seek(value)
+  commitTimeline(value)
   showControls()
 }
 
@@ -263,36 +170,6 @@ function sendDanmu() {
   }
   danmuText.value = ''
   showControls()
-}
-
-function sendHeart() {
-  const id = heartId++
-  hearts.value = [...hearts.value.slice(-11), { id, dx: `${Math.round((Math.random() - 0.5) * 120)}px` }]
-  burstFrom(heartButton.value, { count: 6, kinds: ['heart'], spread: 40, up: 30 })
-}
-
-function removeHeart(id) {
-  hearts.value = hearts.value.filter((heart) => heart.id !== id)
-}
-
-async function changeLine(value) {
-  if (value === playback.line.value) return
-  try {
-    await playback.switchLine(value)
-    toast.success(value === 'line2' ? '已切换到 IPv6 备用线路' : '已切换到默认线路')
-  } catch (reason) {
-    toast.error(reason?.message || String(reason))
-  }
-}
-
-async function changeQuality(value) {
-  if (value === playback.quality.value) return
-  const live = player.active.value
-  if (live && value !== 'source') toast('正在准备这个画质，首次切换需要几秒钟')
-  await playback.switchQuality(value)
-  if (!live) return
-  if (playback.error.value) toast.error(playback.error.value)
-  else toast.success(`已切换到${playback.qualityLabel.value}`)
 }
 
 defineExpose({ exitAllFullscreen })
@@ -353,37 +230,12 @@ defineExpose({ exitAllFullscreen })
         @click="togglePlay"
       />
 
-      <!-- 弹幕 -->
-      <div v-if="danmuEnabled" class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-        <span
-          v-for="item in danmuItems"
-          :key="item.key"
-          :class="['danmu', item.message.authorId === room.viewerProfile.id && 'danmu-mine']"
-          :style="{ top: `${4 + (item.lane * 80) / lanes}%` }"
-          @animationend="removeDanmu(item.key)"
-        >
-          {{ item.text }}
-        </span>
-      </div>
-
-      <!-- 比心 -->
-      <div class="pointer-events-none absolute inset-0" aria-hidden="true">
-        <svg
-          v-for="heart in hearts"
-          :key="heart.id"
-          class="float-heart"
-          :style="{ '--dx': heart.dx }"
-          viewBox="0 0 24 24"
-          @animationend="removeHeart(heart.id)"
-        >
-          <path
-            fill="#FF95BF"
-            stroke="#fff"
-            stroke-width="1.5"
-            d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.8 4.2 7.3C19.5 16.4 12 21 12 21z"
-          />
-        </svg>
-      </div>
+      <StageEffects
+        :danmu="danmuEnabled ? danmuItems : []"
+        :hearts="hearts"
+        @danmu-end="removeDanmu"
+        @heart-end="removeHeart"
+      />
 
       <!-- 未开始 / 连接中 / 出错 -->
       <div
@@ -486,7 +338,14 @@ defineExpose({ exitAllFullscreen })
           </button>
         </form>
 
-        <button ref="heartButton" type="button" class="player-button" aria-label="比心" title="比心" @click="sendHeart">
+        <button
+          ref="heartButton"
+          type="button"
+          class="player-button"
+          aria-label="比心"
+          title="比心"
+          @click="sendHeart(heartButton)"
+        >
           <Heart class="size-5 text-pink-400" fill="currentColor" aria-hidden="true" />
         </button>
         <button type="button" class="player-pill" :aria-pressed="danmuEnabled" @click="danmuEnabled = !danmuEnabled">
@@ -575,55 +434,5 @@ defineExpose({ exitAllFullscreen })
 
 .player-pill {
   @apply inline-flex min-h-[34px] flex-none items-center gap-1 rounded-full border-2 border-line bg-white px-3 text-xs font-bold text-pink-ink hover:border-pink-300 aria-pressed:bg-pink-100;
-}
-
-.danmu {
-  position: absolute;
-  left: 100%;
-  white-space: nowrap;
-  color: #fff;
-  font-size: clamp(14px, 2.4cqw, 22px);
-  font-weight: 700;
-  text-shadow:
-    0 1px 3px rgb(80 20 50 / 0.9),
-    0 0 8px rgb(80 20 50 / 0.5);
-  animation: danmu-fly 9s linear forwards;
-  will-change: transform;
-}
-
-.danmu-mine {
-  padding: 0 12px;
-  border: 2px solid var(--color-pink-300);
-  border-radius: 9999px;
-  background: rgb(255 255 255 / 0.12);
-}
-
-@keyframes danmu-fly {
-  to {
-    transform: translateX(calc(-100cqw - 100%));
-  }
-}
-
-.float-heart {
-  position: absolute;
-  right: 70px;
-  bottom: 80px;
-  width: 30px;
-  animation: heart-rise 1.8s ease-out forwards;
-  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.2));
-}
-
-@keyframes heart-rise {
-  0% {
-    transform: translate(0, 0) scale(0.6);
-    opacity: 0;
-  }
-  15% {
-    opacity: 1;
-  }
-  100% {
-    transform: translate(var(--dx), -260px) scale(1.25);
-    opacity: 0;
-  }
 }
 </style>

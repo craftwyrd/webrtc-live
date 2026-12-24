@@ -26,6 +26,6 @@ const config = useAppConfig()
         />
       </svg>
     </span>
-    <span v-if="!compact" class="max-sm:hidden">{{ config.siteName }}</span>
+    <span v-if="!compact" class="max-sm:text-lg">{{ config.siteName }}</span>
   </RouterLink>
 </template>

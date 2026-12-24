@@ -50,6 +50,8 @@ const liveRooms = computed(() =>
   statusAvailable.value ? matchingRooms.value.filter((room) => room.live) : matchingRooms.value,
 )
 const offlineRooms = computed(() => (statusAvailable.value ? matchingRooms.value.filter((room) => !room.live) : []))
+/** 手机上空间有限，有私密房间可筛时才显示筛选 */
+const showFilter = computed(() => filter.value !== 'all' || rooms.value.some((room) => room.visibility === 'private'))
 const liveCount = computed(() => {
   if (!loaded.value || !statusAvailable.value) return null
   return rooms.value.filter((room) => room.live).length
@@ -83,28 +85,33 @@ onBeforeUnmount(() => window.clearInterval(timer))
   <div class="mx-auto max-w-[1200px] px-4 pb-14 sm:px-7">
     <!-- 欢迎区 -->
     <section
-      class="lace relative mt-7 flex flex-wrap items-center justify-between gap-7 rounded-t-[36px] bg-[linear-gradient(135deg,#ffe9f2_0%,#fff4f8_50%,#f5eeff_100%)] px-7 pt-11 pb-13 outline-2 -outline-offset-[12px] outline-stitch outline-dashed [--lace-color:#ffe9f2] sm:px-12"
+      class="lace relative mt-7 flex items-center justify-between gap-7 max-md:flex-wrap max-sm:mt-3 max-sm:flex-nowrap max-sm:gap-2 max-sm:rounded-t-3xl max-sm:px-5 max-sm:pt-4 max-sm:pb-4 max-sm:-outline-offset-[7px] rounded-t-[36px] bg-[linear-gradient(135deg,#ffe9f2_0%,#fff4f8_50%,#f5eeff_100%)] px-7 pt-11 pb-13 outline-2 -outline-offset-[12px] outline-stitch outline-dashed [--lace-color:#ffe9f2] sm:px-12"
     >
-      <UiSticker kind="bow" :size="58" class="top-[22px] left-[52%] animate-float [--r:-16deg]" />
-      <UiSticker kind="sparkle" color="#FFD66B" class="top-[34px] right-9 animate-twinkle" />
+      <UiSticker kind="bow" :size="58" class="max-sm:hidden top-[22px] left-[52%] animate-float [--r:-16deg]" />
+      <UiSticker kind="sparkle" color="#FFD66B" class="max-sm:hidden top-[34px] right-9 animate-twinkle" />
       <UiSticker
         kind="sparkle"
         color="#C9B3FF"
         :size="16"
-        class="bottom-10 left-[46%] animate-twinkle [animation-delay:0.7s]"
+        class="max-sm:hidden bottom-10 left-[46%] animate-twinkle [animation-delay:0.7s]"
       />
-      <UiSticker kind="heart" color="#FF95BF" :size="14" class="top-7 left-7 animate-twinkle [animation-delay:1.2s]" />
+      <UiSticker
+        kind="heart"
+        color="#FF95BF"
+        :size="14"
+        class="max-sm:hidden top-7 left-7 animate-twinkle [animation-delay:1.2s]"
+      />
 
-      <div class="relative max-w-[580px]">
+      <div class="relative max-w-[580px] min-w-0">
         <span
           class="inline-flex items-center gap-1.5 rounded-full border-2 border-pink-200 bg-white px-3 py-1 text-xs font-bold text-pink-ink"
         >
           {{ greeting }} <span class="kao" aria-hidden="true">(｡•ᴗ•｡)♡</span>
         </span>
-        <h1 class="sticker-text mt-[18px] text-[clamp(34px,4.6vw,52px)] leading-[1.3]">
+        <h1 class="sticker-text mt-[18px] text-[clamp(34px,4.6vw,52px)] leading-[1.3] max-sm:mt-2.5 max-sm:text-[22px]">
           今晚想和谁<br />一起看直播呢？
         </h1>
-        <p class="mt-3.5 text-[15px] leading-[1.9] text-muted">
+        <p class="mt-3.5 text-[15px] leading-[1.9] text-muted max-sm:hidden">
           挑一间亮着小灯的房间坐下来吧～<br />公开房间不用登录，私密房间凭邀请入座。
         </p>
       </div>
@@ -112,8 +119,10 @@ onBeforeUnmount(() => window.clearInterval(timer))
     </section>
 
     <!-- 工具栏 -->
-    <div class="mt-11 mb-[22px] flex flex-wrap items-center justify-between gap-3.5">
-      <h2 class="sticker-text flex items-center gap-2 text-[26px]">
+    <div
+      class="mt-11 mb-[22px] flex flex-wrap items-center justify-between gap-3.5 max-sm:mt-8 max-sm:mb-3.5 max-sm:gap-2.5"
+    >
+      <h2 class="sticker-text flex items-center gap-2 text-[26px] max-sm:text-[22px]">
         <svg class="size-[26px] text-pink-400" viewBox="0 0 24 24" aria-hidden="true">
           <path
             fill="currentColor"
@@ -121,11 +130,19 @@ onBeforeUnmount(() => window.clearInterval(timer))
           />
         </svg>
         {{ statusAvailable ? '正在直播' : '直播间' }}
+        <span v-if="liveCount" class="rounded-full t-pink px-2.5 font-sans text-sm leading-6 font-bold sm:hidden">{{
+          liveCount
+        }}</span>
       </h2>
-      <div class="flex flex-wrap items-center gap-2.5">
-        <UiSegmented v-model="filter" :options="FILTERS" label="筛选直播间" />
+      <div class="flex flex-wrap items-center gap-2.5 max-sm:w-full">
+        <UiSegmented
+          v-model="filter"
+          :options="FILTERS"
+          label="筛选直播间"
+          :class="['max-sm:order-last', !showFilter && 'max-sm:hidden']"
+        />
         <label
-          class="flex min-h-[46px] items-center gap-2 rounded-full border-2 border-line bg-white px-4 text-pink-400 focus-within:border-pink-300 focus-within:shadow-[0_0_0_4px_var(--color-pink-50)]"
+          class="flex min-h-[46px] items-center gap-2 rounded-full border-2 border-line bg-white px-4 text-pink-400 max-sm:min-w-0 max-sm:flex-[1_1_60%] focus-within:border-pink-300 focus-within:shadow-[0_0_0_4px_var(--color-pink-50)]"
         >
           <Search class="size-4" aria-hidden="true" />
           <input
@@ -133,7 +150,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
             type="search"
             aria-label="搜索直播间或主播"
             placeholder="找房间，或找主播～"
-            class="w-[200px] bg-transparent text-sm text-ink outline-none max-sm:w-full"
+            class="w-[200px] bg-transparent text-sm text-ink outline-none max-sm:w-full max-sm:text-base"
           />
         </label>
         <UiButton icon variant="ghost" aria-label="刷新直播间列表" :disabled="loading" @click="refresh">
@@ -151,7 +168,13 @@ onBeforeUnmount(() => window.clearInterval(timer))
     </p>
 
     <!-- 正在直播 -->
-    <section aria-label="正在直播" class="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-6 gap-y-[30px]">
+    <section
+      aria-label="正在直播"
+      :class="[
+        'grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-6 gap-y-[30px] max-sm:gap-3',
+        liveRooms.length > 1 && 'max-sm:grid-cols-2',
+      ]"
+    >
       <RoomCard
         v-for="(room, index) in liveRooms"
         :key="room.id"
@@ -184,25 +207,25 @@ onBeforeUnmount(() => window.clearInterval(timer))
     </section>
 
     <!-- 常驻小房间 -->
-    <section v-if="offlineRooms.length" class="mt-13">
+    <section v-if="offlineRooms.length" class="mt-13 max-sm:mt-8">
       <div class="flex flex-wrap items-baseline justify-between gap-4">
-        <h2 class="sticker-text text-2xl">常驻小房间</h2>
-        <span class="text-[13px] text-muted">
+        <h2 class="sticker-text text-2xl max-sm:text-[22px]">常驻小房间</h2>
+        <span class="text-[13px] text-muted max-sm:hidden">
           主播在休息中 · 开播后会出现在上面 <span class="kao" aria-hidden="true">(˘ω˘)zzZ</span>
         </span>
       </div>
-      <div class="mt-[18px] grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+      <div class="mt-[18px] grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4 max-sm:mt-3 max-sm:gap-2.5">
         <OfflineRoomItem v-for="room in offlineRooms" :key="room.id" :room="room" />
       </div>
     </section>
 
     <!-- 开播引导 -->
     <section
-      class="relative mt-14 flex flex-wrap items-center justify-between gap-5 rounded-[32px] border-2 border-white bg-[linear-gradient(120deg,#ffe0ee,#f1e8ff)] px-7 py-8 shadow-soft outline-2 -outline-offset-[10px] outline-stitch outline-dashed sm:px-10"
+      class="relative mt-14 flex flex-wrap items-center justify-between gap-5 rounded-[32px] max-sm:mt-9 max-sm:gap-3.5 max-sm:px-5 max-sm:py-5 border-2 border-white bg-[linear-gradient(120deg,#ffe0ee,#f1e8ff)] px-7 py-8 shadow-soft outline-2 -outline-offset-[10px] outline-stitch outline-dashed sm:px-10"
     >
       <UiSticker kind="bow" color="#C9B3FF" :size="50" class="-top-[22px] right-[28%] animate-float [--r:10deg]" />
       <div>
-        <h2 class="sticker-text text-[26px]">也想拥有自己的小房间吗？</h2>
+        <h2 class="sticker-text text-[26px] max-sm:text-xl">也想拥有自己的小房间吗？</h2>
         <p class="mt-2 text-sm text-muted">
           登录后申请直播间，管理员批准就能开播啦。浏览器直接推流，也支持 OBS。
           <span class="kao" aria-hidden="true">٩(ˊᗜˋ*)و</span>

@@ -30,18 +30,19 @@ const onLoginPage = computed(() => route.path === '/login')
   <header class="sticky top-0 z-30 border-b-2 border-dashed border-line bg-white/80 backdrop-blur-md">
     <div
       :class="[
-        'mx-auto flex min-h-[70px] flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2 sm:px-7',
+        'mx-auto flex min-h-[70px] items-center gap-x-5 px-4 py-2 max-md:min-h-[60px] max-md:gap-x-2 sm:px-7',
         wide ? 'max-w-[1400px]' : 'max-w-[1200px]',
       ]"
     >
       <slot name="start">
-        <BrandMark />
-        <nav class="flex gap-1.5 text-sm max-md:order-last max-md:w-full" aria-label="主导航">
+        <!-- 手机上只占一行：登录后有导航，不再显示站标；未登录时只有一个页面，不显示导航 -->
+        <BrandMark :class="user && 'max-md:hidden'" />
+        <nav :class="['flex gap-1.5 text-sm max-md:-ml-2 max-md:gap-0', !user && 'max-md:hidden']" aria-label="主导航">
           <template v-for="link in links" :key="link.to">
             <RouterLink
               v-if="link.show"
               :to="link.to"
-              class="rounded-full px-[18px] py-2 font-medium text-muted hover:bg-pink-50 hover:text-pink-ink"
+              class="rounded-full px-[18px] py-2 font-medium whitespace-nowrap max-md:px-2.5 max-md:text-[13px] text-muted hover:bg-pink-50 hover:text-pink-ink"
               exact-active-class="!bg-pink-100 !font-bold !text-pink-ink"
             >
               {{ link.label }}

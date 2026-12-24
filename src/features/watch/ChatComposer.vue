@@ -1,82 +1,15 @@
 <script setup>
-import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { ImagePlus, LoaderCircle, Send, X } from '@lucide/vue'
 import { CHAT_TEXT_MAX_LENGTH } from '@/composables/useWatchRoom'
-import { useToast } from '@/composables/useToast'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useWatchContext } from './context'
+import { useChatComposer } from './useChatComposer'
 
 const emit = defineEmits(['sent'])
 
 const { room } = useWatchContext()
-const { toast } = useToast()
-const text = ref('')
-const imageDraft = ref(null)
-const busy = ref(false)
-const textInput = ref(null)
-const fileInput = ref(null)
-
-onBeforeUnmount(clearImageDraft)
-
-function clearImageDraft() {
-  if (imageDraft.value?.previewUrl) URL.revokeObjectURL(imageDraft.value.previewUrl)
-  imageDraft.value = null
-}
-
-async function stageImage(file) {
-  if (!file || busy.value) return
-  busy.value = true
-  try {
-    const image = await room.prepareImage(file)
-    clearImageDraft()
-    imageDraft.value = { ...image, previewUrl: URL.createObjectURL(image.blob) }
-    await nextTick()
-    textInput.value?.focus()
-  } catch (reason) {
-    toast.error(reason?.message || String(reason))
-  } finally {
-    busy.value = false
-  }
-}
-
-function pickImage(event) {
-  const file = event.target.files?.[0]
-  event.target.value = ''
-  stageImage(file)
-}
-
-function pasteImage(event) {
-  const item = Array.from(event.clipboardData?.items || []).find((entry) => entry.type.startsWith('image/'))
-  const file = item?.getAsFile()
-  if (!file) return
-  event.preventDefault()
-  stageImage(file)
-}
-
-async function submit() {
-  if (busy.value) return
-  if (imageDraft.value) {
-    busy.value = true
-    try {
-      await room.sendImage(imageDraft.value, text.value)
-      clearImageDraft()
-      text.value = ''
-      emit('sent')
-    } catch (reason) {
-      toast.error(reason?.message || String(reason))
-    } finally {
-      busy.value = false
-    }
-    return
-  }
-  if (!text.value.trim()) return
-  if (!room.sendMessage(text.value)) {
-    toast.error('房间还在连接中，稍等一下哦')
-    return
-  }
-  text.value = ''
-  emit('sent')
-}
+const { text, imageDraft, busy, textInput, fileInput, clearImageDraft, pickImage, pasteImage, submit } =
+  useChatComposer(room, () => emit('sent'))
 
 defineExpose({ clear: clearImageDraft })
 </script>

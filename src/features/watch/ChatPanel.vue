@@ -1,7 +1,6 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Trash2 } from '@lucide/vue'
-import { useImageLightbox } from '@/composables/useImageLightbox'
 import { useToast } from '@/composables/useToast'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiConfirm from '@/components/ui/UiConfirm.vue'
@@ -12,52 +11,25 @@ import ChatComposer from './ChatComposer.vue'
 import ChatMessage from './ChatMessage.vue'
 import VoiceDock from './VoiceDock.vue'
 import { useWatchContext } from './context'
+import { useChatFeed } from './useChatFeed'
 
 /** chat · people */
 const tab = defineModel('tab', { type: String, default: 'chat' })
 
 const { room } = useWatchContext()
 const { toast } = useToast()
-const lightbox = useImageLightbox()
-const messageList = ref(null)
+const { messageList, scrollToBottom, handleScroll, previewImage, closePreview } = useChatFeed(room.messages)
 const composer = ref(null)
 const confirmClear = ref(false)
-/** 用户往上翻看历史时不自动滚到底部 */
-const stickToBottom = ref(true)
 
 const tabs = computed(() => [
   { value: 'chat', label: '聊天' },
   { value: 'people', label: '观众', count: room.onlineUsers.value.length },
 ])
 
-watch(
-  () => room.messages.value.length,
-  () => scrollToBottom(),
-)
 watch(tab, (value) => {
   if (value === 'chat') scrollToBottom(true)
 })
-onMounted(() => scrollToBottom(true))
-
-async function scrollToBottom(force = false) {
-  if (!force && !stickToBottom.value) return
-  await nextTick()
-  if (messageList.value) messageList.value.scrollTop = messageList.value.scrollHeight
-}
-
-function handleScroll() {
-  const element = messageList.value
-  stickToBottom.value = element.scrollHeight - element.scrollTop - element.clientHeight < 48
-}
-
-function previewImage(message) {
-  lightbox.open({
-    src: message.imageUrl,
-    width: message.width,
-    height: message.height,
-    alt: `${message.name} 发送的图片`,
-  })
-}
 
 function clearChat() {
   room.clearMessages()
@@ -67,7 +39,7 @@ function clearChat() {
 /** 离开房间时清理待发送的图片和打开的预览 */
 function reset() {
   composer.value?.clear()
-  lightbox.close()
+  closePreview()
   confirmClear.value = false
 }
 

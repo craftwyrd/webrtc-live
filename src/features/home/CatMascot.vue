@@ -6,8 +6,8 @@ defineProps({
 </script>
 
 <template>
-  <div class="relative w-[220px] flex-none animate-float [animation-duration:5s]">
-    <svg viewBox="0 0 220 190" width="220" aria-hidden="true">
+  <div class="relative w-[220px] flex-none max-sm:w-[92px] animate-float [animation-duration:5s]">
+    <svg viewBox="0 0 220 190" class="w-full" aria-hidden="true">
       <path d="M48 70 L58 18 L96 50 Z" fill="#FFE6F0" stroke="#FFB5D2" stroke-width="4" stroke-linejoin="round" />
       <path d="M172 70 L162 18 L124 50 Z" fill="#FFE6F0" stroke="#FFB5D2" stroke-width="4" stroke-linejoin="round" />
       <path d="M60 52 L64 32 L80 46 Z" fill="#FFB5D2" />
@@ -25,7 +25,7 @@ defineProps({
       <path d="M100 114 q5 6 10 0 q5 6 10 0" fill="none" stroke="#6B3A55" stroke-width="3" stroke-linecap="round" />
     </svg>
     <div
-      class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 -rotate-[4deg] rounded-[18px] border-2 border-pink-200 bg-white px-[18px] py-2.5 text-center whitespace-nowrap shadow-soft"
+      class="absolute max-sm:hidden -bottom-1.5 left-1/2 -translate-x-1/2 -rotate-[4deg] rounded-[18px] border-2 border-pink-200 bg-white px-[18px] py-2.5 text-center whitespace-nowrap shadow-soft"
       role="status"
     >
       <template v-if="liveCount === null">
