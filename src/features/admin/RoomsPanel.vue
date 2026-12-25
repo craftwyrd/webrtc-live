@@ -205,7 +205,9 @@ onMounted(async () => {
             读取已有资料
           </UiButton>
         </div>
-        <p v-if="!isNew" class="-mt-2 text-xs text-muted">房间地址保存后不能修改；要配置其他房间请点左侧「+」。</p>
+        <p v-if="!isNew" class="-mt-2 text-xs text-muted">
+          房间地址保存后不能修改；要配置其他房间请点房间列表的「+」。
+        </p>
 
         <UiField v-slot="{ id }" label="直播标题" :hint="`${draft.title.length} / 80`">
           <input

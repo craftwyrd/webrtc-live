@@ -66,6 +66,8 @@ export function useWatchRoom() {
   const accessError = ref('')
   const accessVersion = ref(null)
   const roomVisibility = ref('public')
+  /** 主播是否正在直播；null 表示还不知道 */
+  const live = ref(null)
   const canWatch = computed(() => accessState.value === 'allowed')
   const viewerProfile = reactive({ id: visitorId, name: initialProfile.name, color: initialProfile.color })
   const messages = ref([])
@@ -98,6 +100,7 @@ export function useWatchRoom() {
       accessError.value = ''
       accessVersion.value = null
       roomVisibility.value = 'public'
+      live.value = null
       disconnectPresence()
       messages.value = []
       Object.assign(roomMeta, createDefaultRoom(app, stream))
@@ -114,6 +117,8 @@ export function useWatchRoom() {
         }
         roomVisibility.value = result.visibility === 'private' ? 'private' : 'public'
         accessVersion.value = result.accessVersion == null ? null : String(result.accessVersion)
+        // 暂时查不到直播状态时沿用上次的结果
+        if (typeof result.live === 'boolean') live.value = result.live
         accessState.value = 'allowed'
         accessError.value = ''
         return true
@@ -347,6 +352,7 @@ export function useWatchRoom() {
     accessError,
     accessVersion,
     roomVisibility,
+    live,
     canWatch,
     presenceIdentity,
     presenceConnected,

@@ -80,7 +80,7 @@ const overlayOpen = dialogModel('overlay')
         房间地址 <code class="font-mono">{{ grant.roomId }}</code> · 把观看链接发给朋友就能来玩啦
       </p>
     </div>
-    <div class="flex flex-wrap gap-2">
+    <div class="flex flex-wrap gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:*:px-1 max-sm:*:text-[13px]">
       <UiButton v-if="grant.mode === 'permanent'" variant="ghost" @click="dialog = 'profile'">
         <PencilLine class="size-4" aria-hidden="true" />房间资料
       </UiButton>

@@ -180,13 +180,13 @@ onMounted(load)
           <UiSwitch v-model="tier.enabled" :label="label(tier)" :disabled="!draft.enabled" class="min-w-44 flex-1" />
           <label class="flex items-center">
             <span class="sr-only">{{ label(tier) }} 分辨率</span>
-            <select v-model.number="tier.height" class="field-input w-24 py-1.5 text-sm" :disabled="!draft.enabled">
+            <select v-model.number="tier.height" class="field-input w-28 py-1.5 text-sm" :disabled="!draft.enabled">
               <option v-for="height in options.heights" :key="height" :value="height">{{ height }}P</option>
             </select>
           </label>
           <label class="flex items-center">
             <span class="sr-only">{{ label(tier) }} 帧率</span>
-            <select v-model.number="tier.fps" class="field-input w-22 py-1.5 text-sm" :disabled="!draft.enabled">
+            <select v-model.number="tier.fps" class="field-input w-26 py-1.5 text-sm" :disabled="!draft.enabled">
               <option v-for="fps in options.frameRates" :key="fps" :value="fps">{{ fps }} 帧</option>
             </select>
           </label>

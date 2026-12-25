@@ -1,4 +1,4 @@
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Volume1, Volume2, VolumeX } from '@lucide/vue'
 import { useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
@@ -26,6 +26,8 @@ export function usePlayerControls({ video, replayVideo, showDanmu = () => true }
   const paused = ref(true)
   const volume = ref(readStoredVolume())
   const muted = ref(false)
+  /** 因浏览器不允许有声自动播放而静音，不是用户自己关的声音 */
+  const autoMuted = ref(false)
   const danmuEnabled = ref(true)
   const hearts = ref([])
   /** 拖动进度条时的临时位置，松手后才真正跳转 */
@@ -64,6 +66,9 @@ export function usePlayerControls({ video, replayVideo, showDanmu = () => true }
   const silent = computed(() => muted.value || volume.value === 0)
   const volumeIcon = computed(() => (silent.value ? VolumeX : volume.value < 0.5 ? Volume1 : Volume2))
   const overlay = computed(() => {
+    if (playback.offline.value) {
+      return { title: '主播正在休息', text: '开播后会自动开始播放，先和大家聊聊天吧', kao: '(˘ω˘)zzZ' }
+    }
     if (playback.isConnecting.value) {
       const title = playback.reconnecting.value ? '正在重新连接…' : '正在连接直播…'
       return { title, text: player.message.value, kao: '(っ˘ω˘ς )' }
@@ -81,6 +86,9 @@ export function usePlayerControls({ video, replayVideo, showDanmu = () => true }
   })
 
   watch(video, (element) => player.attachVideo(element))
+  watch(isLive, (live) => {
+    if (live) ensurePlaying()
+  })
   watch(replaying, (active) => {
     // 回看时直播画面继续在底下接收，只是静音，回到直播时无需重连
     if (video.value) video.value.muted = active || muted.value
@@ -103,9 +111,26 @@ export function usePlayerControls({ video, replayVideo, showDanmu = () => true }
     video.value.volume = volume.value
     replayVideo.value.volume = volume.value
     timeshift.attach(replayVideo.value)
+    // 进入房间直接开播，不用再点一次"连接直播"
+    if (player.active.value) ensurePlaying()
+    else playback.start()
   })
 
   /* ── 播放控制 ── */
+  /** 浏览器不允许带声音自动播放时先静音播放，画面上会提示打开声音 */
+  async function ensurePlaying() {
+    await nextTick()
+    if (!video.value?.paused) return
+    try {
+      await video.value.play()
+    } catch (reason) {
+      if (reason?.name !== 'NotAllowedError' || !video.value) return
+      setMuted(true)
+      autoMuted.value = true
+      video.value.play().catch(() => {})
+    }
+  }
+
   function togglePlay() {
     const element = activeVideo.value
     if (!element) return
@@ -120,6 +145,7 @@ export function usePlayerControls({ video, replayVideo, showDanmu = () => true }
 
   function setMuted(value) {
     muted.value = value
+    autoMuted.value = false
     if (video.value) video.value.muted = value || replaying.value
     if (replayVideo.value) replayVideo.value.muted = value
   }
@@ -173,6 +199,7 @@ export function usePlayerControls({ video, replayVideo, showDanmu = () => true }
   return {
     volume,
     muted,
+    autoMuted,
     /** 静音或音量为 0 */
     silent,
     volumeIcon,

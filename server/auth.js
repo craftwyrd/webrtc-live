@@ -12,6 +12,7 @@ const { audienceOf, parseVariant } = require('./lib/variants');
 
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 const OBS_CREDENTIAL_MS = 30 * 24 * 60 * 60 * 1000;
+const LIVE_STATUS_TIMEOUT = 1500;
 const COOKIE = 'live_session';
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
@@ -552,7 +553,8 @@ function installAuth(app, config, db) {
 
   let directorySnapshot;
   let directoryPending;
-  async function publicDirectory(request) {
+  /** 当前直播列表，5 秒内共用同一份结果 */
+  async function streamSnapshot() {
     if (!directorySnapshot || directorySnapshot.until <= Date.now()) {
       if (!directoryPending) {
         directoryPending = liveStreams()
@@ -569,7 +571,21 @@ function installAuth(app, config, db) {
       }
       await directoryPending;
     }
-    const snapshot = directorySnapshot;
+    return directorySnapshot;
+  }
+  /** 房间是否正在直播；SRS 没有及时答复时返回 null，不拖慢进房 */
+  async function roomLive(id) {
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(resolve, LIVE_STATUS_TIMEOUT, null);
+    });
+    const snapshot = await Promise.race([streamSnapshot(), timeout]);
+    clearTimeout(timer);
+    if (!snapshot?.available) return null;
+    return snapshot.streams.some((stream) => roomId(stream.app, stream.name) === id);
+  }
+  async function publicDirectory(request) {
+    const snapshot = await streamSnapshot();
     const current = new Map(
       snapshot.streams.filter((item) => !parseVariant(item.name)).map((item) => [roomId(item.app, item.name), item]),
     );
@@ -1028,6 +1044,7 @@ function installAuth(app, config, db) {
     active,
     srsRequest,
     liveStreams,
+    roomLive,
     transcoder,
   });
   /** 推流连接对应的账号；没有连接记录时按房间授权推断 */

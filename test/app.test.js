@@ -1419,6 +1419,8 @@ test('lets permanent room owners edit their own profiles and exposes an anonymou
     assert.ok(!JSON.stringify(offline).includes('private application reason'));
     assert.ok(!JSON.stringify(offline).includes(owner.user.id));
     assert.ok(!JSON.stringify(offline).includes('revision'));
+    const watchLive = async () => (await (await api('/api/watch/access?app=live&stream=room_owner')).json()).live;
+    assert.equal(await watchLive(), false);
 
     liveStreams = [
       {
@@ -1448,6 +1450,7 @@ test('lets permanent room owners edit their own profiles and exposes an anonymou
     assert.equal(online.rooms[0].id, 'live/room_owner');
     assert.equal(online.rooms[0].viewers, 7);
     assert.equal(online.rooms[0].live, true);
+    assert.equal(await watchLive(), true);
     assert.equal(online.rooms.find((item) => item.id === 'live/other_owner').permanent, false);
     assert.ok(!online.rooms.some((item) => item.id === 'live/unapproved'));
     const lookups = requests.filter((entry) => entry.url.startsWith('/api/v1/streams/')).length;
@@ -1463,6 +1466,7 @@ test('lets permanent room owners edit their own profiles and exposes an anonymou
     const unavailable = await (await api('/api/directory')).json();
     assert.equal(unavailable.liveStatusAvailable, false);
     assert.equal(unavailable.rooms.find((item) => item.id === 'live/room_owner').live, null);
+    assert.equal(await watchLive(), null);
     srsUnavailable = false;
     await api(`/api/admin/requests/${fixed.id}`, admin, 'PATCH', { decision: 'suspended' });
     assert.equal((await api('/api/rooms/live/room_owner', owner, 'PUT', profile)).status, 403);

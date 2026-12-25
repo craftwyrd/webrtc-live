@@ -20,9 +20,10 @@ const DISCONNECT_GRACE = 4000
  * @param {object} deps
  * @param {ReturnType<typeof import('@/composables/useWhepPlayer').useWhepPlayer>} deps.player
  * @param {(app: string, stream: string) => Promise<boolean>} deps.checkAccess
+ * @param {import('vue').Ref<boolean | null>} deps.live 主播是否正在直播，null 表示未知
  * @param {() => Promise<void>} deps.onAccessError 播放返回 401/403 时调用，用于重新检查权限
  */
-export function usePlayback({ player, checkAccess, onAccessError }, initialApp, initialStream) {
+export function usePlayback({ player, checkAccess, live, onAccessError }, initialApp, initialStream) {
   const config = useAppConfig()
   const natmap = useNatMap()
   const ipv6Eip = computed(() => config.srs.ipv6Eip)
@@ -89,6 +90,8 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
   ])
   const lineLabel = computed(() => lineOptions.value.find((option) => option.value === line.value)?.label || '')
   const isLive = computed(() => player.state.value === 'connected')
+  /** 主播没在直播。SRS 对没有推流的房间也能连上，只是没画面，所以不能只看连接状态；其他站点的源无从得知 */
+  const offline = computed(() => live.value === false && isCurrentSiteHost(host.value))
   const isConnecting = computed(() => starting.value || player.state.value === 'connecting')
   const canStart = computed(() => Boolean(sourceUrl.value && app.value && stream.value && isValidEip(eip.value)))
 
@@ -105,6 +108,14 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
   })
   watch(player.stalled, (stalled) => {
     if (stalled && established) scheduleReconnect(0)
+  })
+
+  watch(offline, (value) => {
+    if (value) stop()
+  })
+  // 主播开播后自动开始播放
+  watch(live, (value, previous) => {
+    if (value && previous === false && !player.active.value) start()
   })
 
   function scheduleReconnect(delay = reconnectDelay(retryAttempts++)) {
@@ -174,6 +185,10 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
     error.value = ''
     try {
       if (!(await checkAccess(app.value, stream.value)) || stale()) return
+      if (offline.value) {
+        endReconnect()
+        return
+      }
       if (line.value !== 'custom') eip.value = (await resolveEndpointForLine(line.value)).eip
       if (stale()) return
       if (!isValidEip(eip.value)) throw new Error('需要有效的 IP 或域名 eip 才能开始播放')
@@ -243,6 +258,7 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
     reconnecting,
     error,
     isLive,
+    offline,
     isConnecting,
     canStart,
     resolveEndpointForLine,

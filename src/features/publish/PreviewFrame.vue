@@ -49,7 +49,11 @@ onBeforeUnmount(() => {
     ]"
   >
     <div
-      class="relative grid aspect-video place-items-center overflow-hidden rounded-3xl bg-[linear-gradient(135deg,#fff0f6,#f4edff)] text-center text-muted"
+      :class="[
+        'relative grid aspect-video place-items-center overflow-hidden rounded-3xl bg-[linear-gradient(135deg,#fff0f6,#f4edff)] text-center text-muted',
+        // 手机上 16:9 装不下引导文字和按钮
+        !publisher.previewing.value && 'max-sm:aspect-auto max-sm:pt-12 max-sm:pb-7',
+      ]"
     >
       <video
         ref="video"

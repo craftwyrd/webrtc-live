@@ -59,17 +59,17 @@ async function submit() {
 </script>
 
 <template>
-  <div class="mx-auto grid max-w-[1040px] items-center gap-10 px-4 py-12 sm:px-7 md:grid-cols-[1fr_420px] md:py-20">
+  <div class="mx-auto grid max-w-[1040px] items-center gap-7 px-4 pt-9 pb-12 sm:px-7 md:grid-cols-[1fr_420px] md:py-20">
     <section class="relative">
       <UiSticker kind="bow" :size="56" class="-top-8 left-[40%] animate-float [--r:-12deg]" />
       <UiSticker kind="sparkle" color="#FFD66B" class="top-2 right-10 animate-twinkle" />
       <p class="kao text-lg" aria-hidden="true">(｡•ᴗ•｡)♡</p>
       <h1 class="sticker-text mt-3 text-[clamp(32px,4.4vw,48px)] leading-[1.3]">欢迎来到<br />{{ config.siteName }}</h1>
-      <p class="mt-4 text-[15px] leading-[1.9] text-muted">
+      <p class="mt-4 text-[15px] leading-[1.9] text-muted max-md:hidden">
         公开房间不用登录也能看，私密房间凭账号邀请入座。<br />
         想自己开播？登录后申请直播间，管理员批准就可以啦。
       </p>
-      <UiButton variant="plain" to="/" class="mt-5 !px-3">
+      <UiButton variant="plain" to="/" class="mt-5 !px-3 max-md:mt-2 max-md:-ml-3">
         <ArrowLeft class="size-4" aria-hidden="true" />先去逛逛直播大厅
       </UiButton>
     </section>

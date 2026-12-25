@@ -36,7 +36,7 @@ const room = useWatchRoom()
 const player = useWhepPlayer()
 const voice = useLiveKitVoice()
 const playback = usePlayback(
-  { player, checkAccess: room.checkAccess, onAccessError: refreshAccess },
+  { player, checkAccess: room.checkAccess, live: room.live, onAccessError: refreshAccess },
   routeSegment(route.query.app, DEFAULT_APP),
   routeSegment(route.query.stream, DEFAULT_STREAM),
 )
@@ -153,7 +153,7 @@ async function refreshAccess() {
 }
 
 async function saveSource(source) {
-  const wasPlaying = player.active.value
+  const wasPlaying = player.active.value || playback.offline.value
   stopRoomActivity()
   playback.applySource(source)
   await router.replace({ query: { ...route.query, app: source.app, stream: source.stream } })

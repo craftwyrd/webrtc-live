@@ -106,7 +106,7 @@ onMounted(load)
         </UiField>
       </form>
 
-      <p class="flex items-center gap-2 rounded-2xl bg-pink-50 px-4 py-2.5 text-sm">
+      <p class="mt-3 flex items-center gap-2 rounded-2xl bg-pink-50 px-4 py-2.5 text-sm">
         <HardDrive class="size-4 flex-none text-pink-400" aria-hidden="true" />
         <span>
           录像共占用 <strong>{{ formatBytes(settings.storage.usedBytes) }}</strong>

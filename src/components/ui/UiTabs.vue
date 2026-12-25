@@ -11,6 +11,8 @@ defineProps({
   listClass: { type: [String, Array, Object], default: '' },
   /** 标签平分整行宽度 */
   stretch: { type: Boolean, default: false },
+  /** 标签较多时，手机上排成每行三个 */
+  wrap: { type: Boolean, default: false },
 })
 </script>
 
@@ -19,15 +21,20 @@ defineProps({
     <div :class="['flex items-center gap-2', listClass]">
       <TabsList
         :aria-label="label"
-        :class="['inline-flex gap-1 rounded-full border-2 border-line bg-pink-50 p-1', stretch && 'flex-1']"
+        :class="[
+          'inline-flex gap-1 rounded-full border-2 border-line bg-pink-50 p-1',
+          stretch && 'flex-1',
+          wrap && 'max-md:grid max-md:w-full max-md:grid-cols-3 max-md:rounded-[26px]',
+        ]"
       >
         <TabsTrigger
           v-for="option in options"
           :key="option.value"
           :value="option.value"
           :class="[
-            'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full px-4 text-sm font-medium text-muted transition-colors hover:text-pink-ink data-[state=active]:bg-white data-[state=active]:font-bold data-[state=active]:text-pink-ink data-[state=active]:shadow-[0_2px_6px_rgb(245_122_174/0.2)]',
+            'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full px-4 text-sm font-medium whitespace-nowrap text-muted transition-colors hover:text-pink-ink data-[state=active]:bg-white data-[state=active]:font-bold data-[state=active]:text-pink-ink data-[state=active]:shadow-[0_2px_6px_rgb(245_122_174/0.2)]',
             stretch && 'flex-1',
+            wrap && 'max-md:px-1',
           ]"
         >
           {{ option.label }}

@@ -1,9 +1,11 @@
 <script setup>
-import { computed } from 'vue'
-import { Pause, Play, Trash2, UserRoundPen, Volume2, VolumeX } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+import { Activity, ChevronRight, Trash2, UserRoundPen } from '@lucide/vue'
 import UiSheet from '@/components/ui/UiSheet.vue'
-import ConnectionCard from './ConnectionCard.vue'
+import StatusDot from '@/components/media/StatusDot.vue'
+import ConnectionDiagnosis from './ConnectionDiagnosis.vue'
 import { useWatchContext } from './context'
+import { useConnectionStatus } from './useConnectionStatus'
 
 const open = defineModel('open', { type: Boolean, default: false })
 
@@ -11,37 +13,51 @@ const props = defineProps({
   /** usePlayerControls() 的返回值 */
   controls: { type: Object, required: true },
   to: { type: [String, Object], default: 'body' },
+  /** 横屏时从右侧滑出 */
+  side: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['profile', 'clear', 'customize'])
 
-const { playback } = useWatchContext()
-const { paused, silent, togglePlay, toggleMute, changeQuality, changeLine } = props.controls
+const { room, playback } = useWatchContext()
+const { headline, tone } = useConnectionStatus()
+const { changeQuality, changeLine } = props.controls
 
-const actions = computed(() => [
-  ...(playback.isLive.value
-    ? [
-        { label: paused.value ? '继续播放' : '暂停', icon: paused.value ? Play : Pause, run: togglePlay },
-        { label: silent.value ? '打开声音' : '静音', icon: silent.value ? Volume2 : VolumeX, run: toggleMute },
-      ]
-    : []),
-  { label: '昵称装扮', icon: UserRoundPen, run: () => leave('profile') },
-  { label: '清空聊天', icon: Trash2, run: () => leave('clear') },
-])
-const groups = computed(() => [
-  {
-    label: '画质',
-    options: playback.qualityOptions.value,
-    value: playback.quality.value,
-    change: changeQuality,
-  },
-  {
-    label: '线路',
-    options: playback.lineOptions.value,
-    value: playback.line.value,
-    change: changeLine,
-  },
-])
+/** 连接诊断是面板里的第二页，每次打开都从设置首页开始 */
+const diagnosing = ref(false)
+watch(open, (value) => {
+  if (value) diagnosing.value = false
+})
+
+const groups = computed(() =>
+  [
+    {
+      label: '画质',
+      // 四列并排放不下原来的长说明
+      options: playback.qualityOptions.value.map((option) =>
+        option.value === 'source' ? { ...option, detail: '延迟最低' } : option,
+      ),
+      value: playback.quality.value,
+      change: changeQuality,
+    },
+    {
+      label: '线路',
+      options: playback.lineOptions.value,
+      value: playback.line.value,
+      change: changeLine,
+    },
+  ].filter((group) => group.options.length > 1),
+)
+
+function columns(count) {
+  return { gridTemplateColumns: `repeat(${count <= 4 ? count : 3}, minmax(0, 1fr))` }
+}
+
+/** 选完就收起面板，直接看到切换后的画面 */
+function choose(group, value) {
+  open.value = false
+  group.change(value)
+}
 
 /** 先收起面板，再打开对应的弹窗 */
 function leave(event) {
@@ -51,44 +67,65 @@ function leave(event) {
 </script>
 
 <template>
-  <UiSheet v-model:open="open" title="更多" :to="to">
-    <div class="grid gap-5 px-5 pt-2">
-      <div class="grid grid-cols-4 gap-2">
-        <button
-          v-for="action in actions"
-          :key="action.label"
-          type="button"
-          class="grid justify-items-center gap-1.5 text-xs text-ink"
-          @click="action.run"
-        >
-          <span class="grid size-12 place-items-center rounded-2xl t-pink">
-            <component :is="action.icon" class="size-5" aria-hidden="true" />
-          </span>
-          {{ action.label }}
-        </button>
+  <UiSheet
+    v-model:open="open"
+    :title="diagnosing ? '连接诊断' : '设置'"
+    :to="to"
+    :side="side"
+    :back="diagnosing"
+    @back="diagnosing = false"
+  >
+    <ConnectionDiagnosis v-if="diagnosing" class="px-5 pt-2" @customize="leave('customize')" />
+
+    <div v-else class="grid gap-5 px-5 pt-1">
+      <div v-for="group in groups" :key="group.label" role="group" :aria-label="group.label">
+        <p class="mb-2 text-[13px] font-medium text-muted">{{ group.label }}</p>
+        <div class="grid gap-2" :style="columns(group.options.length)">
+          <button
+            v-for="option in group.options"
+            :key="option.value"
+            type="button"
+            class="min-h-12 rounded-2xl border-2 border-transparent bg-pink-50 px-0.5 py-1.5 text-center text-[13px] leading-tight font-medium transition-colors active:bg-pink-100 disabled:opacity-60 aria-pressed:border-pink-400 aria-pressed:bg-pink-100 aria-pressed:font-bold aria-pressed:text-pink-ink"
+            :aria-pressed="option.value === group.value"
+            :disabled="option.value === 'custom' || playback.isConnecting.value"
+            @click="choose(group, option.value)"
+          >
+            {{ option.label }}
+            <small v-if="option.detail" class="mt-0.5 block text-[11px] font-normal text-muted">{{
+              option.detail
+            }}</small>
+          </button>
+        </div>
       </div>
 
-      <template v-for="group in groups" :key="group.label">
-        <div v-if="group.options.length > 1" role="group" :aria-label="group.label">
-          <p class="mb-2 text-sm font-bold">{{ group.label }}</p>
-          <div class="flex flex-wrap gap-2">
-            <button
-              v-for="option in group.options"
-              :key="option.value"
-              type="button"
-              class="min-h-11 rounded-2xl border-2 border-line px-4 py-1 text-left text-sm disabled:opacity-60 aria-pressed:border-pink-400 aria-pressed:bg-pink-50 aria-pressed:font-bold aria-pressed:text-pink-ink"
-              :aria-pressed="option.value === group.value"
-              :disabled="option.value === 'custom' || playback.isConnecting.value"
-              @click="group.change(option.value)"
-            >
-              {{ option.label }}
-              <small v-if="option.detail" class="block text-[11px] font-normal text-muted">{{ option.detail }}</small>
-            </button>
-          </div>
-        </div>
-      </template>
-
-      <ConnectionCard @customize="leave('customize')" />
+      <div class="overflow-hidden rounded-[20px] border-2 border-line">
+        <button type="button" class="setting-row" @click="leave('profile')">
+          <UserRoundPen class="size-5 flex-none text-pink-400" aria-hidden="true" />
+          <span class="flex-none font-medium">昵称与装扮</span>
+          <span class="ml-auto truncate text-[13px] text-muted">{{ room.viewerProfile.name }}</span>
+          <ChevronRight class="size-4 flex-none text-faint" aria-hidden="true" />
+        </button>
+        <button type="button" class="setting-row" @click="diagnosing = true">
+          <Activity class="size-5 flex-none text-pink-400" aria-hidden="true" />
+          <span class="flex-none font-medium">连接诊断</span>
+          <span class="ml-auto flex min-w-0 items-center gap-2 text-[13px] text-muted">
+            <StatusDot :tone="tone" /><span class="truncate">{{ headline }}</span>
+          </span>
+          <ChevronRight class="size-4 flex-none text-faint" aria-hidden="true" />
+        </button>
+        <button type="button" class="setting-row" @click="leave('clear')">
+          <Trash2 class="size-5 flex-none text-pink-400" aria-hidden="true" />
+          <span class="font-medium">清空聊天记录</span>
+        </button>
+      </div>
     </div>
   </UiSheet>
 </template>
+
+<style scoped>
+@reference '../../styles/main.css';
+
+.setting-row {
+  @apply flex min-h-[52px] w-full items-center gap-3 border-t-2 border-line px-4 text-left text-sm first:border-t-0 active:bg-pink-50;
+}
+</style>

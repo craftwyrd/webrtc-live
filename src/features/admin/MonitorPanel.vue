@@ -122,7 +122,7 @@ function metric(value, unit = '') {
 </script>
 
 <template>
-  <div class="grid gap-6">
+  <div class="grid grid-cols-1 gap-6">
     <div class="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-4">
       <div v-for="card in cards" :key="card.id" class="card flex items-center gap-4 px-5 py-4">
         <span :class="['grid size-12 flex-none place-items-center rounded-2xl', card.tone]">

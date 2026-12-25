@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { CalendarClock, Play, RefreshCw, Trash2 } from '@lucide/vue'
 import { deleteRecording, fetchBroadcasts } from '@/api/admin'
 import { useToast } from '@/composables/useToast'
-import { formatBytes, formatDateTime, formatDuration } from '@/lib/format'
+import { formatBytes, formatDuration } from '@/lib/format'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiCard from '@/components/ui/UiCard.vue'
@@ -82,12 +82,12 @@ function duration(item) {
 /** 同一天只显示一次日期：12/16 20:00 – 22:30 */
 function timeRange(item) {
   const start = new Date(item.startedAt)
-  const date = start.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit', weekday: 'short' })
+  const day = (value) => value.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit', weekday: 'short' })
   const clock = (value) => value.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
-  if (!item.endedAt) return `${date} ${clock(start)} 开播`
+  if (!item.endedAt) return `${day(start)} ${clock(start)} 开播`
   const end = new Date(item.endedAt)
   const sameDay = end.toDateString() === start.toDateString()
-  return `${date} ${clock(start)} – ${sameDay ? clock(end) : formatDateTime(item.endedAt, '')}`
+  return `${day(start)} ${clock(start)} – ${sameDay ? clock(end) : `${day(end)} ${clock(end)}`}`
 }
 
 function canReplay(item) {
@@ -143,8 +143,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
           </h2>
           <p class="mt-1 text-[13px] text-muted">谁在什么时间开播、播了多久；开启录制的房间可以回放。</p>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <select v-model="room" class="field-input !min-h-9 !w-auto !py-0 text-sm" aria-label="按房间筛选">
+        <div class="flex max-w-full min-w-0 flex-wrap items-center gap-2">
+          <select v-model="room" class="field-input !min-h-9 !w-auto max-w-full !py-0 text-sm" aria-label="按房间筛选">
             <option value="">全部房间</option>
             <option v-for="option in rooms" :key="option.id" :value="option.id">
               {{ option.title ? `${option.title}（${option.id}）` : option.id }}

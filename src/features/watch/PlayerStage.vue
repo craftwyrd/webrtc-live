@@ -17,6 +17,7 @@ import {
   Send,
   SquareArrowOutUpRight,
   SquareArrowUpLeft,
+  VolumeX,
 } from '@lucide/vue'
 import { useToast } from '@/composables/useToast'
 import { CHAT_TEXT_MAX_LENGTH } from '@/composables/useWatchRoom'
@@ -46,10 +47,11 @@ const qualityMenuOpen = ref(false)
 const lineMenuOpen = ref(false)
 let idleTimer = null
 
-const isLive = playback.isLive
+const { isLive, offline } = playback
 const {
   volume,
   muted,
+  autoMuted,
   volumeIcon,
   paused,
   showPausedOverlay,
@@ -247,7 +249,7 @@ defineExpose({ exitAllFullscreen })
         <p class="font-display text-2xl">{{ overlay.title }}</p>
         <p class="max-w-md text-sm text-white/70">{{ overlay.text }}</p>
         <button
-          v-if="!playback.isConnecting.value"
+          v-if="!playback.isConnecting.value && !offline"
           type="button"
           class="btn btn-candy btn-lg mt-3"
           @click="playback.start()"
@@ -256,7 +258,7 @@ defineExpose({ exitAllFullscreen })
           <Play v-else class="size-5" fill="currentColor" aria-hidden="true" />
           {{ overlay.retry ? '重新连接' : '连接直播' }}
         </button>
-        <LoaderCircle v-else class="mt-3 size-8 animate-spin text-pink-300" aria-hidden="true" />
+        <LoaderCircle v-else-if="!offline" class="mt-3 size-8 animate-spin text-pink-300" aria-hidden="true" />
       </div>
 
       <!-- 暂停（含浏览器阻止自动播放） -->
@@ -279,6 +281,22 @@ defineExpose({ exitAllFullscreen })
       <span v-else-if="isLive" class="live-pill absolute top-3 left-3">
         <Heart class="size-3 animate-beat" fill="currentColor" aria-hidden="true" />LIVE
       </span>
+      <span
+        v-else-if="offline"
+        class="absolute top-3 left-3 rounded-full bg-black/40 px-3 py-1 text-xs font-bold text-white/85"
+      >
+        休息中
+      </span>
+
+      <!-- 浏览器只允许静音自动播放时，提示打开声音 -->
+      <button
+        v-if="isLive && autoMuted"
+        type="button"
+        class="absolute top-3 right-3 z-10 flex h-9 items-center gap-1.5 rounded-full bg-black/55 px-3.5 text-[13px] font-bold text-white hover:bg-black/70"
+        @click="toggleMute"
+      >
+        <VolumeX class="size-4" aria-hidden="true" />点击打开声音
+      </button>
 
       <!-- 控制栏 -->
       <div
@@ -315,12 +333,12 @@ defineExpose({ exitAllFullscreen })
         <button type="button" class="player-button" :aria-label="muted ? '取消静音' : '静音'" @click="toggleMute">
           <component :is="volumeIcon" class="size-5" aria-hidden="true" />
         </button>
-        <div class="w-20 max-sm:hidden">
+        <div class="w-20 @max-[820px]:hidden">
           <UiSlider v-model="volume" label="音量" />
         </div>
 
         <form
-          class="mx-1 flex min-h-10 min-w-0 flex-[1_1_220px] items-center gap-1.5 rounded-full border-2 border-line bg-pink-50 py-0 pr-1 pl-3.5 focus-within:border-pink-300"
+          class="mx-1 flex min-h-10 min-w-0 flex-[1_1_130px] items-center gap-1.5 rounded-full border-2 border-line bg-pink-50 py-0 pr-1 pl-3.5 focus-within:border-pink-300 @max-[720px]:order-last @max-[720px]:basis-full"
           @submit.prevent="sendDanmu"
         >
           <input
@@ -341,7 +359,7 @@ defineExpose({ exitAllFullscreen })
         <button
           ref="heartButton"
           type="button"
-          class="player-button"
+          class="player-button @max-[720px]:ml-auto"
           aria-label="比心"
           title="比心"
           @click="sendHeart(heartButton)"

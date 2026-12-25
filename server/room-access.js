@@ -21,6 +21,7 @@ function installRoomAccess(
     active,
     srsRequest,
     liveStreams,
+    roomLive,
     transcoder,
   },
 ) {
@@ -104,9 +105,12 @@ function installRoomAccess(
     '/api/watch/access',
     wrap(async (request, response) => {
       const access = await watchContext(request, request.query.app, request.query.stream);
-      response
-        .set('Cache-Control', 'no-store')
-        .json({ canWatch: true, visibility: access.visibility, accessVersion: access.accessVersion });
+      response.set('Cache-Control', 'no-store').json({
+        canWatch: true,
+        visibility: access.visibility,
+        accessVersion: access.accessVersion,
+        live: await roomLive(access.id),
+      });
     }),
   );
 

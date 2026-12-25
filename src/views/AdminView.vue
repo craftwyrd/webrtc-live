@@ -71,14 +71,14 @@ onMounted(async () => {
       </div>
     </header>
 
-    <UiTabs v-model="section" :options="tabs" label="管理功能" list-class="mt-6 mb-5 flex-wrap">
+    <UiTabs v-model="section" :options="tabs" label="管理功能" wrap list-class="mt-6 mb-5 flex-wrap">
       <template #overview>
-        <div class="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-4">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(220px,1fr))] sm:gap-4">
           <button
             v-for="metric in metrics"
             :key="metric.id"
             type="button"
-            class="card flex items-center gap-4 px-5 py-4 text-left transition-transform hover:-translate-y-0.5"
+            class="card flex items-center gap-3 px-4 py-4 sm:gap-4 sm:px-5 text-left transition-transform hover:-translate-y-0.5"
             @click="section = metric.id"
           >
             <span :class="['grid size-12 flex-none place-items-center rounded-2xl', metric.tone]">

@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
-  Ellipsis,
   Headphones,
   Heart,
   LoaderCircle,
@@ -12,6 +11,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Settings,
   VolumeX,
   X,
 } from '@lucide/vue'
@@ -44,9 +44,9 @@ const PORTRAIT_RATIO = 0.8
 const immersive = defineModel('immersive', { type: Boolean, default: false })
 const emit = defineEmits(['profile', 'customize'])
 
-const { room, player, playback, voice } = useWatchContext()
+const { room, playback, voice } = useWatchContext()
 const { roomMeta, onlineUsers, roomVisibility } = room
-const { isLive, isConnecting } = playback
+const { isLive, isConnecting, offline } = playback
 const { toast } = useToast()
 const keyboardInset = useKeyboardInset()
 // 限制最小宽度：有的手机弹出键盘后页面会变得宽大于高，不能当成横屏
@@ -95,7 +95,6 @@ const {
   replaying,
   togglePlay,
   syncPaused,
-  setMuted,
   toggleMute,
   sendHeart,
 } = controls
@@ -117,16 +116,12 @@ watch(landscape, () => {
 })
 watch([landscape, controlsVisible, typing, sheetOpen, isLive, paused], scheduleHide)
 watch(isLive, (live) => {
-  if (live) ensurePlaying()
-  else clearDanmu()
+  if (!live) clearDanmu()
 })
 
 onMounted(() => {
   document.documentElement.classList.add('overflow-hidden')
   document.addEventListener('fullscreenchange', handleFullscreenChange)
-  // 进入房间直接开播，不用再点一次"连接直播"
-  if (player.active.value) ensurePlaying()
-  else playback.start()
 })
 
 onBeforeUnmount(() => {
@@ -135,21 +130,6 @@ onBeforeUnmount(() => {
   document.documentElement.classList.remove('overflow-hidden')
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
 })
-
-/* ── 播放 ── */
-
-/** 浏览器不允许带声音自动播放时先静音播放，画面上会提示打开声音 */
-async function ensurePlaying() {
-  await nextTick()
-  if (!video.value?.paused) return
-  try {
-    await video.value.play()
-  } catch (reason) {
-    if (reason?.name !== 'NotAllowedError' || !video.value) return
-    setMuted(true)
-    video.value.play().catch(() => {})
-  }
-}
 
 function syncRatio(event) {
   const { videoWidth, videoHeight } = event.target
@@ -300,13 +280,14 @@ defineExpose({ reset })
         ]"
       >
         <template v-if="!isLive">
-          <LoaderCircle v-if="isConnecting" class="size-8 animate-spin text-pink-300" aria-hidden="true" />
+          <LoaderCircle v-if="isConnecting && !offline" class="size-8 animate-spin text-pink-300" aria-hidden="true" />
+          <p v-if="offline" class="kao text-2xl !text-pink-300" aria-hidden="true">{{ overlay.kao }}</p>
           <div role="status">
             <p class="font-display text-xl">{{ overlay.title }}</p>
             <p class="mt-1 text-sm text-white/75">{{ overlay.text }}</p>
           </div>
           <button
-            v-if="!isConnecting"
+            v-if="!isConnecting && !offline"
             type="button"
             class="pointer-events-auto mt-2 flex h-11 items-center gap-2 rounded-full bg-pink-300 px-6 text-sm font-bold text-candy"
             @click="playback.start()"
@@ -380,7 +361,9 @@ defineExpose({ reset })
                 </h1>
                 <p class="flex items-center gap-1 text-[11px] leading-tight text-white/75">
                   <span v-if="isLive" class="size-1.5 flex-none rounded-full bg-pink-400" aria-hidden="true" />
-                  <span class="truncate">{{ replaying ? '回看中' : isLive ? '直播中' : roomMeta.host.name }}</span>
+                  <span class="truncate">{{
+                    replaying ? '回看中' : isLive ? '直播中' : offline ? '休息中' : roomMeta.host.name
+                  }}</span>
                 </p>
               </div>
             </div>
@@ -489,8 +472,8 @@ defineExpose({ reset })
               >
                 <Headphones class="size-5" aria-hidden="true" />
               </button>
-              <button type="button" class="round-button" aria-label="更多" @click="moreOpen = true">
-                <Ellipsis class="size-5" aria-hidden="true" />
+              <button type="button" class="round-button" aria-label="设置" @click="moreOpen = true">
+                <Settings class="size-5" aria-hidden="true" />
               </button>
               <button
                 ref="heartButton"
@@ -517,16 +500,22 @@ defineExpose({ reset })
       </Transition>
     </div>
 
-    <UiSheet v-model:open="audienceOpen" :title="`在线观众 ${onlineUsers.length}`" :to="frame || 'body'">
+    <UiSheet
+      v-model:open="audienceOpen"
+      :title="`在线观众 ${onlineUsers.length}`"
+      :to="frame || 'body'"
+      :side="landscape"
+    >
       <AudienceList />
     </UiSheet>
-    <UiSheet v-model:open="voiceOpen" title="语音房" :to="frame || 'body'">
+    <UiSheet v-model:open="voiceOpen" title="语音房" :to="frame || 'body'" :side="landscape">
       <VoiceDock />
     </UiSheet>
     <MobileMoreSheet
       v-model:open="moreOpen"
       :controls="controls"
       :to="frame || 'body'"
+      :side="landscape"
       @profile="leaveFor(() => emit('profile'))"
       @customize="leaveFor(() => emit('customize'))"
       @clear="leaveFor(() => (confirmClear = true))"
