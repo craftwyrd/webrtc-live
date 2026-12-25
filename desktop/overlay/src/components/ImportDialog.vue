@@ -1,4 +1,5 @@
 <script setup>
+import { onMounted, ref } from 'vue'
 import { MessageCircleHeart } from '@lucide/vue'
 
 defineProps({
@@ -6,6 +7,10 @@ defineProps({
   request: { type: Object, required: true },
 })
 const emit = defineEmits(['confirm', 'cancel'])
+
+// 动态插入的元素上 autofocus 不可靠，手动聚焦后回车、Esc 才有效
+const confirmButton = ref(null)
+onMounted(() => confirmButton.value?.focus())
 </script>
 
 <template>
@@ -37,7 +42,7 @@ const emit = defineEmits(['confirm', 'cancel'])
       <p class="mt-3 text-[11px] leading-relaxed text-faint">只导入你自己在网页上生成的链接。</p>
       <div class="mt-4 flex justify-center gap-2">
         <button type="button" class="pill-btn pill-ghost" @click="emit('cancel')">取消</button>
-        <button type="button" class="pill-btn pill-primary" autofocus @click="emit('confirm')">连接</button>
+        <button ref="confirmButton" type="button" class="pill-btn pill-primary" @click="emit('confirm')">连接</button>
       </div>
     </div>
   </div>

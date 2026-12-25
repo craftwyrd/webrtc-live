@@ -61,6 +61,9 @@ export async function apiPost(target, path, body) {
     throw new Error('无法连接服务器')
   }
   const payload = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(ERRORS[response.status] || payload.error || `服务器返回 ${response.status}`)
+  if (!response.ok) {
+    const message = ERRORS[response.status] || payload.error || `服务器返回 ${response.status}`
+    throw Object.assign(new Error(message), { status: response.status })
+  }
   return payload
 }

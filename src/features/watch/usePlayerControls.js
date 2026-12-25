@@ -65,7 +65,11 @@ export function usePlayerControls({ video, replayVideo, showDanmu = () => true }
   const volumeIcon = computed(() => (silent.value ? VolumeX : volume.value < 0.5 ? Volume1 : Volume2))
   const overlay = computed(() => {
     if (playback.isConnecting.value) {
-      return { title: '正在连接直播…', text: player.message.value, kao: '(っ˘ω˘ς )' }
+      const title = playback.reconnecting.value ? '正在重新连接…' : '正在连接直播…'
+      return { title, text: player.message.value, kao: '(っ˘ω˘ς )' }
+    }
+    if (playback.reconnecting.value) {
+      return { title: '连接中断了', text: '正在自动重连，也可以马上重试', kao: '(｡•́︿•̀｡)', retry: true }
     }
     if (player.state.value === 'error' || playback.error.value) {
       return { title: '连接断开了', text: playback.error.value || player.message.value, kao: '(｡•́︿•̀｡)', retry: true }

@@ -15,7 +15,8 @@ const { toast } = useToast()
 const detailsOpen = ref(false)
 
 const active = voice.active
-const busy = computed(() => ['connecting', 'reconnecting'].includes(voice.state.value))
+// 自动重连可能持续一会儿，期间要能点“离开”
+const busy = computed(() => voice.state.value === 'connecting')
 const participants = voice.participants
 const stacked = computed(() => participants.value.slice(0, MAX_STACKED))
 const extra = computed(() => Math.max(0, participants.value.length - MAX_STACKED))

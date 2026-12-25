@@ -17,7 +17,7 @@ async function start() {
 
 <template>
   <section class="card stitch tape tape-lilac px-6 pt-[26px] pb-6">
-    <h2 class="sticker-text text-[22px]">{{ session.live.value ? '直播进行中 ♡' : '开播前检查' }}</h2>
+    <h2 class="sticker-text text-[22px]">{{ session.onAir.value ? '直播进行中 ♡' : '开播前检查' }}</h2>
     <ul class="mt-4 grid gap-3.5">
       <li v-for="check in session.checks.value" :key="check.id" class="flex items-start gap-3 text-sm">
         <span
@@ -37,7 +37,7 @@ async function start() {
     </ul>
 
     <UiButton
-      v-if="!session.publisher.active.value"
+      v-if="!session.onAir.value"
       ref="startButton"
       variant="candy"
       size="lg"
@@ -57,10 +57,7 @@ async function start() {
     >
       <CircleStop class="size-5" aria-hidden="true" />结束直播
     </UiButton>
-    <p
-      v-if="session.blockedReason.value && !session.publisher.active.value"
-      class="mt-2.5 text-center text-xs text-muted"
-    >
+    <p v-if="session.blockedReason.value && !session.onAir.value" class="mt-2.5 text-center text-xs text-muted">
       {{ session.blockedReason.value }}
     </p>
 

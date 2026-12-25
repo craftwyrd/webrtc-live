@@ -1,8 +1,9 @@
 <script setup>
 import { reactive, ref, useId, watch } from 'vue'
 import { Link2, Unlink } from '@lucide/vue'
-import { settings } from '@/composables/useSettings'
+import { isConfigured, settings } from '@/composables/useSettings'
 import { normalizeServer } from '@/lib/server'
+import { version } from '../../package.json'
 import RangeField from './RangeField.vue'
 import SidePanel from './SidePanel.vue'
 import ToggleField from './ToggleField.vue'
@@ -13,6 +14,8 @@ const ids = { link: useId(), server: useId(), app: useId(), stream: useId(), voi
 const link = ref('')
 const manual = reactive({ serverUrl: '', app: '', stream: '' })
 const manualError = ref('')
+// 还没连接直播间时，从欢迎页点"手动填写"过来，直接展开
+const manualOpen = !isConfigured.value
 
 watch(
   () => [settings.serverUrl, settings.app, settings.stream],
@@ -91,7 +94,7 @@ const seconds = (value) => (value ? `${value}秒` : '不淡出')
           </div>
         </form>
 
-        <details class="group rounded-2xl ring-1 ring-line">
+        <details :open="manualOpen" class="group rounded-2xl ring-1 ring-line">
           <summary class="cursor-pointer list-none px-3 py-2 text-xs text-muted hover:text-ink">
             手动填写服务器和房间 <span class="text-faint group-open:hidden">▸</span
             ><span class="hidden text-faint group-open:inline">▾</span>
@@ -140,6 +143,7 @@ const seconds = (value) => (value ? `${value}秒` : '不淡出')
         <p class="section-title">弹幕</p>
         <RangeField v-model="settings.maxMessages" label="最多显示" :min="5" :max="200" :step="5" />
         <RangeField v-model="settings.fadeSeconds" label="自动淡出" :max="300" :step="10" :format="seconds" />
+        <ToggleField v-model="settings.showTime" label="显示弹幕时间" />
         <ToggleField v-model="settings.showImages" label="显示图片弹幕" />
         <ToggleField v-model="settings.showSystem" label="显示进出房间提示" />
       </section>
@@ -165,7 +169,7 @@ const seconds = (value) => (value ? `${value}秒` : '不淡出')
         </p>
       </section>
 
-      <p class="text-center text-[11px] text-faint">CraftWyrd 弹幕助手 · v2.0.0</p>
+      <p class="text-center text-[11px] text-faint">CraftWyrd 弹幕助手 · v{{ version }}</p>
     </div>
   </SidePanel>
 </template>

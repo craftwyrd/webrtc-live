@@ -1,6 +1,16 @@
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import { Room, RoomEvent, Track } from 'livekit-client'
+import { DisconnectReason, Room, RoomEvent, Track } from 'livekit-client'
 import { apiPost } from '@/lib/server'
+
+// 自动重进最多试 10 次（约一分半钟），超过后不再自动打开麦克风
+const REJOIN_LIMIT = 10
+const REJOIN_MAX_DELAY = 10000
+/** 主动离开、在别处用同一身份加入、被移出时不自动重进 */
+const FINAL_REASONS = [
+  DisconnectReason.CLIENT_INITIATED,
+  DisconnectReason.DUPLICATE_IDENTITY,
+  DisconnectReason.PARTICIPANT_REMOVED,
+]
 
 /**
  * LiveKit 语音房：主播连麦、房间音量与单人音量、禁麦。
@@ -17,6 +27,7 @@ export function useVoice({ initialGain = 1, initialRoomVolume = 1 } = {}) {
   const speakingIds = ref([])
 
   let room = null
+  let joined = false
   let target = null
   let audioContainer = null
   let processor = null
@@ -25,17 +36,32 @@ export function useVoice({ initialGain = 1, initialRoomVolume = 1 } = {}) {
   const attached = new Map()
   const volumes = new Map()
   const lastAudible = new Map()
+  let rejoinTimer = null
+  let rejoinAttempts = 0
+  /** 断线前麦克风开着，重进后恢复 */
+  let resumeMicrophone = false
 
   function attachAudioContainer(element) {
     audioContainer = element
   }
 
   async function connect(next) {
-    disconnect(false)
+    disconnect()
     target = { ...next }
-    const current = generation
     state.value = 'connecting'
     message.value = '正在进入语音房'
+    try {
+      await join()
+    } catch (error) {
+      disconnect(false)
+      state.value = 'error'
+      message.value = error?.message || String(error)
+    }
+  }
+
+  /** 换取令牌并进房；期间被取消则安静返回 */
+  async function join() {
+    const current = generation
     try {
       const payload = await apiPost(target, '/api/voice/token', {
         app: target.app,
@@ -53,16 +79,43 @@ export function useVoice({ initialGain = 1, initialRoomVolume = 1 } = {}) {
         currentRoom.disconnect()
         return
       }
+      joined = true
       state.value = 'connected'
       message.value = '已进入语音房，麦克风默认关闭'
+      rejoinAttempts = 0
       syncLocalPermission()
       refresh()
+      if (resumeMicrophone && !microphoneBlocked.value) toggleMicrophone()
+      resumeMicrophone = false
     } catch (error) {
-      if (current !== generation) return
-      disconnect(false)
-      state.value = 'error'
-      message.value = error?.message || String(error)
+      if (current === generation) throw error
     }
+  }
+
+  /** LiveKit 自己的重连也失败后，重新换令牌进房；成员音量保持不变 */
+  function scheduleRejoin() {
+    resumeMicrophone ||= microphoneEnabled.value
+    disconnect(false)
+    state.value = 'connecting'
+    message.value = '语音房重连中…'
+    rejoinTimer = setTimeout(
+      async () => {
+        rejoinAttempts += 1
+        try {
+          await join()
+        } catch (error) {
+          if (![401, 403].includes(error?.status) && rejoinAttempts < REJOIN_LIMIT) {
+            scheduleRejoin()
+            return
+          }
+          disconnect(false)
+          resumeMicrophone = false
+          state.value = 'error'
+          message.value = `语音房已断开：${error?.message || error}`
+        }
+      },
+      Math.min(1000 * 2 ** rejoinAttempts, REJOIN_MAX_DELAY),
+    )
   }
 
   function bind(currentRoom) {
@@ -102,8 +155,14 @@ export function useVoice({ initialGain = 1, initialRoomVolume = 1 } = {}) {
         message.value = '语音房已连接'
       }
     })
-    currentRoom.on(RoomEvent.Disconnected, () => {
+    currentRoom.on(RoomEvent.Disconnected, (reason) => {
       if (room !== currentRoom) return
+      // 进房途中失败由 join() 处理
+      if (!joined) return
+      if (!FINAL_REASONS.includes(reason)) {
+        scheduleRejoin()
+        return
+      }
       disconnect(false)
       state.value = 'idle'
       message.value = '已离开语音房'
@@ -237,6 +296,8 @@ export function useVoice({ initialGain = 1, initialRoomVolume = 1 } = {}) {
 
   function disconnect(reset = true) {
     generation += 1
+    joined = false
+    clearTimeout(rejoinTimer)
     for (const { track, elements } of attached.values()) {
       track.detach()
       elements.forEach((element) => element.remove())
@@ -255,6 +316,8 @@ export function useVoice({ initialGain = 1, initialRoomVolume = 1 } = {}) {
     speakingIds.value = []
     participants.value = []
     if (reset) {
+      rejoinAttempts = 0
+      resumeMicrophone = false
       state.value = 'idle'
       message.value = '未加入语音房'
     }

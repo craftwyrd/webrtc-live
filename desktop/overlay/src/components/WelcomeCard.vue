@@ -13,8 +13,9 @@ function submit() {
 </script>
 
 <template>
-  <div class="scroll-thin flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 pb-4">
-    <div class="rounded-3xl bg-black/35 p-5 ring-1 ring-line animate-rise" data-no-drag>
+  <div class="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-4">
+    <!-- 用 my-auto 居中：窗口很矮时内容仍能从顶部开始滚动 -->
+    <div class="my-auto rounded-3xl bg-black/35 p-5 ring-1 ring-line animate-rise" data-no-drag>
       <span class="grid size-11 place-items-center rounded-2xl bg-pink-500/20 text-pink-300">
         <MessageCircleHeart class="size-6" aria-hidden="true" />
       </span>

@@ -148,7 +148,12 @@ function createServer(config) {
     app.locals.db.close();
   });
 
-  attachPresence(server, app.locals.auth, app.locals.monitor);
+  const presence = attachPresence(server, app.locals.auth, app.locals.monitor);
+  /** 停止接收新连接并断开 WebSocket；否则 close() 会一直等到被 Docker 强制结束 */
+  server.shutdown = (done) => {
+    server.close(done);
+    presence.closeAll();
+  };
   return server;
 }
 
@@ -168,7 +173,7 @@ if (require.main === module) {
     });
 
   for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.on(signal, () => server.close(() => process.exit(0)));
+    process.on(signal, () => server.shutdown(() => process.exit(0)));
   }
 }
 

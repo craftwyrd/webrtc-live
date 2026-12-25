@@ -8,6 +8,7 @@ const props = defineProps({
   messages: { type: Array, required: true },
   fontSize: { type: Number, default: 15 },
   showImages: { type: Boolean, default: true },
+  showTime: { type: Boolean, default: false },
   serverUrl: { type: String, default: '' },
   /** 弹幕深色底；锁定玩游戏时可以关掉，只留描边文字 */
   bubbles: { type: Boolean, default: true },
@@ -98,7 +99,7 @@ watch(
               draggable="false"
             />
             <span v-else-if="message.contentType === 'image'" class="text-muted">[图片]</span>
-            <time class="ml-1.5 align-baseline font-mono text-[0.68em] text-faint">{{
+            <time v-if="showTime" class="ml-1.5 align-baseline font-mono text-[0.68em] text-faint">{{
               formatTime(message.sentAt)
             }}</time>
           </template>

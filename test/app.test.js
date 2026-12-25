@@ -563,6 +563,22 @@ test('allows read-only observers without adding them to room presence', async ()
   await closeWebSocket(alice.socket);
 });
 
+test('closes presence sockets with a restart code on shutdown so clients reconnect immediately', async () => {
+  const { createServer } = require('../server/app');
+  const server = createServer({ ...readConfig(), DATABASE_FILE: path.join(testRoot, 'shutdown.db') });
+  await server.ready;
+  await listen(server);
+  const url = `ws://127.0.0.1:${server.address().port}/ws/presence`;
+  const socket = new WebSocket(`${url}?app=live&stream=restart-room&connectionId=overlay-restart&role=observer`);
+  await once(socket, 'message');
+
+  const closed = once(socket, 'close');
+  const stopped = new Promise((resolve) => server.shutdown(resolve));
+  const [code] = await closed;
+  assert.equal(code, 1012);
+  await stopped;
+});
+
 test('rejects a profile name already used by another online user', async () => {
   const alice = await connectPresence('live', 'unique-names', 'viewer-alice', 'tab-alice', '小樱花');
   const bob = await connectPresence('live', 'unique-names', 'viewer-bob', 'tab-bob', '糖糖');

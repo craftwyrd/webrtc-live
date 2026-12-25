@@ -60,7 +60,7 @@ const voiceOn = computed(() => ['connecting', 'connected'].includes(props.voiceS
       <button
         v-if="configured"
         type="button"
-        class="icon-btn h-7 w-auto gap-1 px-2.5 text-xs font-semibold tabular-nums"
+        class="icon-btn flex h-7 w-auto items-center gap-1 px-2.5 text-xs font-semibold tabular-nums"
         :aria-label="`在线 ${viewers} 人，打开观众列表`"
         @click="emit('audience')"
       >

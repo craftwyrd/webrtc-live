@@ -4,6 +4,7 @@ import { fetchRoom, fetchWatchAccess } from '@/api/rooms'
 import { imageExtension, prepareChatImage } from '@/lib/chatImage'
 import { formatClock } from '@/lib/format'
 import { persistentId, uniqueId } from '@/lib/ids'
+import { reconnectDelay } from '@/lib/reconnect'
 import { createDefaultRoom, isRoomColor, roomKey } from '@/lib/rooms'
 import { randomViewerName } from '@/lib/viewerNames'
 
@@ -11,7 +12,6 @@ const PROFILE_STORAGE_KEY = 'craftwyrd-live.viewer-profile'
 const VIEWER_ID_STORAGE_KEY = 'craftwyrd-live.viewer-id'
 const CONNECTION_ID_STORAGE_KEY = 'craftwyrd-live.connection-id'
 const DEFAULT_COLOR = 'pink'
-const RECONNECT_DELAY = 1500
 const PROFILE_TIMEOUT = 5000
 
 export const CHAT_TEXT_MAX_LENGTH = 50
@@ -74,6 +74,7 @@ export function useWatchRoom() {
 
   let presenceSocket = null
   let reconnectTimer = null
+  let reconnectAttempts = 0
   let presenceGeneration = 0
   let activeRoom = { app: 'live', stream: 'livestream' }
   let accessRoomKey = ''
@@ -118,7 +119,10 @@ export function useWatchRoom() {
         return true
       })
       .catch((reason) => {
-        if (!disposed && generation === accessGeneration) denyAccess(reason)
+        if (disposed || generation !== accessGeneration) return false
+        // 已经在房间里时，只有服务器明确拒绝才算失去权限；服务重启、断网时沿用上次的结果，不打断观看
+        if (canWatch.value && reason.status !== 401 && reason.status !== 403) return true
+        denyAccess(reason)
         return false
       })
       .finally(() => {
@@ -198,7 +202,7 @@ export function useWatchRoom() {
         )
         break
       case 'chat_history':
-        messages.value = message.messages.map(normalizeMessage)
+        mergeHistory(message.messages)
         break
       case 'chat_message':
         messages.value.push(normalizeMessage(message.message))
@@ -213,6 +217,12 @@ export function useWatchRoom() {
         break
       }
     }
+  }
+
+  /** 重连后只补上缺少的消息：服务重启会清空服务端记录，不能把已经看到的聊天也清掉 */
+  function mergeHistory(history) {
+    const known = new Set(messages.value.map((message) => message.id))
+    messages.value = [...messages.value, ...history.filter((message) => !known.has(message.id)).map(normalizeMessage)]
   }
 
   function connectPresence(app, stream) {
@@ -238,7 +248,9 @@ export function useWatchRoom() {
     presenceSocket = socket
 
     socket.addEventListener('open', () => {
-      if (generation === presenceGeneration) presenceConnected.value = true
+      if (generation !== presenceGeneration) return
+      presenceConnected.value = true
+      reconnectAttempts = 0
     })
     socket.addEventListener('message', (event) => {
       if (generation !== presenceGeneration) return
@@ -259,7 +271,7 @@ export function useWatchRoom() {
         if (generation !== presenceGeneration) return
         const allowed = await checkAccess(activeRoom.app, activeRoom.stream)
         if (generation === presenceGeneration && allowed) connectPresence(activeRoom.app, activeRoom.stream)
-      }, RECONNECT_DELAY)
+      }, reconnectDelay(reconnectAttempts++))
     })
   }
 

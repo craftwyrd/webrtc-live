@@ -18,6 +18,7 @@ const open = ref(false)
 const headline = computed(() => {
   if (playback.isLive.value) return '连接正常'
   if (playback.isConnecting.value) return '正在连接…'
+  if (playback.reconnecting.value) return '正在自动重连…'
   if (player.state.value === 'error') return '连接失败'
   return '还没开始播放'
 })
@@ -62,7 +63,12 @@ const stats = computed(() => [
           <UiButton size="sm" :loading="playback.isConnecting.value" @click="playback.start()">
             <RefreshCw v-if="!playback.isConnecting.value" class="size-3.5" aria-hidden="true" />重新连接
           </UiButton>
-          <UiButton v-if="player.active.value" size="sm" variant="ghost" @click="playback.stop()">
+          <UiButton
+            v-if="player.active.value || playback.reconnecting.value"
+            size="sm"
+            variant="ghost"
+            @click="playback.stop()"
+          >
             <CircleStop class="size-3.5" aria-hidden="true" />停止播放
           </UiButton>
           <UiButton size="sm" variant="plain" class="ml-auto" @click="emit('customize')">

@@ -75,17 +75,20 @@ watch(
   { flush: 'sync' },
 )
 
-// 主播修改了邀请名单：语音房令牌可能已失效，需要重新加入
+// 主播修改了邀请名单后语音房会换成新的；多数情况下断线重进已经处理，这里兜住没收到断线通知的
 watch(
   accessVersion,
   (version, previous) => {
     if (version === null || previous === null || version === previous) return
-    const wasActive = voice.active.value
-    voice.disconnect()
-    if (wasActive) toast('房间邀请已更新，请重新加入语音房')
+    if (voice.active.value && !voice.roomName.value.endsWith(version)) voice.rejoin()
   },
   { flush: 'sync' },
 )
+
+// 自动重进语音房也失败了；手动加入失败时由加入按钮提示
+watch(voice.state, (state, previous) => {
+  if (state === 'error' && previous === 'reconnecting') toast.error(`语音房已断开：${voice.message.value}`)
+})
 
 // 地址栏切换房间
 watch(

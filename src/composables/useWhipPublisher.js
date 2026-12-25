@@ -120,7 +120,7 @@ export function useWhipPublisher() {
       })
       if (!response.ok) {
         const body = await response.json().catch(() => ({}))
-        throw new Error(body.error || `SRS 返回 ${response.status}`)
+        throw Object.assign(new Error(body.error || `SRS 返回 ${response.status}`), { status: response.status })
       }
 
       const location = response.headers.get('Location')

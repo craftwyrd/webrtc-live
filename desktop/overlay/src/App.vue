@@ -116,6 +116,12 @@ watch(
   (state) => state === 'error' && showNotice(voice.message.value),
 )
 
+// 锁定后面板会挡住弹幕，开了鼠标穿透时还点不掉
+watch(
+  () => settings.locked,
+  (locked) => locked && (panel.value = ''),
+)
+
 // 设置了自动淡出时每秒刷新一次
 watch(
   () => settings.fadeSeconds,
@@ -187,11 +193,12 @@ onBeforeUnmount(() => {
         :messages="visibleMessages"
         :font-size="settings.fontSize"
         :show-images="settings.showImages"
+        :show-time="settings.showTime"
         :server-url="settings.serverUrl"
         :bubbles="!settings.locked || settings.lockedBubbles"
       />
       <p
-        v-if="!visibleMessages.length && !settings.locked"
+        v-if="!visibleMessages.length && !settings.locked && presence.state.value !== 'error'"
         class="pointer-events-none absolute inset-x-0 bottom-10 text-center text-xs text-faint text-outline"
       >
         {{ presence.state.value === 'connected' ? '等待弹幕中… (•ᴗ•)' : presence.detail.value }}

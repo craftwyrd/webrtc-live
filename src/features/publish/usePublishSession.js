@@ -6,10 +6,13 @@ import { useNatMap } from '@/composables/useNatMap'
 import { useToast } from '@/composables/useToast'
 import { useWhipPublisher } from '@/composables/useWhipPublisher'
 import { isValidEip } from '@/lib/eip'
+import { reconnectDelay } from '@/lib/reconnect'
 import { buildWhipUrl, DEFAULT_PRESET, QUALITY_PRESETS, SEGMENT_PATTERN } from '@/lib/publish'
 import { usePublishGrants } from './usePublishGrants'
 
 const SESSION = Symbol('publish-session')
+/** WebRTC 短暂中断常常能自己恢复，先等一会儿再重新推流 */
+const DISCONNECT_GRACE = 4000
 
 /**
  * 开播页的全部状态：推流目标、授权、采集与画质设置、媒体线路、开播 / 停播
@@ -55,10 +58,16 @@ function createPublishSession() {
   const codec = ref('')
   const starting = ref(false)
   const liveSince = ref(null)
+  /** 直播中断后正在自动重新推流 */
+  const reconnecting = ref(false)
+  let retryTimer = null
+  let retryAttempts = 0
   let disposed = false
 
   const live = computed(() => publisher.state.value === 'connected')
-  const locked = computed(() => starting.value || publisher.active.value)
+  /** 正在直播，或中断后正在自动恢复 */
+  const onAir = computed(() => publisher.active.value || reconnecting.value)
+  const locked = computed(() => starting.value || onAir.value)
   const validTarget = computed(() => [settings.app, settings.stream].every((value) => SEGMENT_PATTERN.test(value)))
   const sourceUrl = computed(() =>
     buildWhipUrl({ app: settings.app, stream: settings.stream, eip: eip.value, codec: codec.value }),
@@ -128,8 +137,8 @@ function createPublishSession() {
   /* ── 授权变化 ── */
   watch(grants.approved, (approved) => {
     if (isAdmin.value) return
-    if (publisher.active.value && !permitted.value) {
-      publisher.stop()
+    if (onAir.value && !permitted.value) {
+      stop()
       toast.error('推流授权已失效，或被管理员暂停了')
     }
     // 没有选中有效目标时，自动选中第一个已批准的直播间
@@ -139,9 +148,53 @@ function createPublishSession() {
     }
   })
 
-  watch(live, (isLive) => {
-    liveSince.value = isLive ? liveSince.value || Date.now() : null
+  /* ── 直播中断后自动重新推流 ── */
+  watch(publisher.state, (state) => {
+    if (state === 'connected') {
+      endReconnect()
+      liveSince.value ||= Date.now()
+    } else if (state === 'idle') {
+      // 主播停止了共享或结束直播
+      endReconnect()
+      liveSince.value = null
+    } else if (!liveSince.value || starting.value) {
+      // 还没播起来就失败了，由 start() 提示原因
+    } else if (state === 'disconnected') scheduleReconnect(DISCONNECT_GRACE)
+    else if (state === 'failed' || state === 'closed') scheduleReconnect()
   })
+
+  function scheduleReconnect(delay = reconnectDelay(retryAttempts++)) {
+    if (disposed) return
+    reconnecting.value = true
+    window.clearTimeout(retryTimer)
+    retryTimer = window.setTimeout(republish, delay)
+  }
+
+  function endReconnect() {
+    window.clearTimeout(retryTimer)
+    retryAttempts = 0
+    reconnecting.value = false
+  }
+
+  /** 沿用已经采集的画面重新推流；画面已经没了就不再重试，避免突然弹出共享窗口 */
+  async function republish() {
+    if (disposed || !reconnecting.value) return
+    if (!publisher.previewing.value) {
+      stop()
+      return
+    }
+    try {
+      await publish()
+    } catch (reason) {
+      if (disposed || !reconnecting.value) return
+      if (reason?.status === 401 || reason?.status === 403) {
+        stop()
+        toast.error(`直播已中断：${reason.message}`)
+      } else {
+        scheduleReconnect()
+      }
+    }
+  }
 
   /* ── 画质 ── */
   function applyPreset(id) {
@@ -185,16 +238,8 @@ function createPublishSession() {
     if (!canStart.value || disposed) return
     starting.value = true
     try {
-      if (line.value === 'default') eip.value = (await natmap.refresh()).eip
-      else if (line.value === 'ipv6') eip.value = config.srs.ipv6Eip
-      if (disposed) return
-      if (!isValidEip(eip.value)) throw new Error('需要有效的媒体 eip 才能开始推流')
-      const options = { ...settings }
-      const url = sourceUrl.value
-      const credentials = await createPublishCredentials({ app: options.app, stream: options.stream })
-      if (disposed) return
-      await publisher.start(url, { ...options, authorizationToken: credentials.token })
-      return true
+      await publish()
+      return !disposed
     } catch (reason) {
       if (reason?.name !== 'NotAllowedError') toast.error(reason?.message || String(reason))
       return false
@@ -203,7 +248,23 @@ function createPublishSession() {
     }
   }
 
+  async function publish() {
+    // 自动重连途中主播点了“结束直播”
+    const retrying = reconnecting.value
+    const cancelled = () => disposed || (retrying && !reconnecting.value)
+    if (line.value === 'default') eip.value = (await natmap.refresh()).eip
+    else if (line.value === 'ipv6') eip.value = config.srs.ipv6Eip
+    if (cancelled()) return
+    if (!isValidEip(eip.value)) throw new Error('需要有效的媒体 eip 才能开始推流')
+    const options = { ...settings }
+    const url = sourceUrl.value
+    const credentials = await createPublishCredentials({ app: options.app, stream: options.stream })
+    if (cancelled()) return
+    await publisher.start(url, { ...options, authorizationToken: credentials.token })
+  }
+
   function stop() {
+    endReconnect()
     publisher.stop()
   }
 
@@ -212,6 +273,7 @@ function createPublishSession() {
   })
   onBeforeUnmount(() => {
     disposed = true
+    window.clearTimeout(retryTimer)
   })
 
   return {
@@ -225,6 +287,8 @@ function createPublishSession() {
     eip,
     codec,
     starting,
+    reconnecting,
+    onAir,
     live,
     liveSince,
     locked,

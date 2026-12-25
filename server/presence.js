@@ -8,6 +8,7 @@ const CHAT_TEXT_MAX_LENGTH = 50;
 const CHAT_HISTORY_LIMIT = 100;
 const VIEWER_NAME_MIN_LENGTH = 2;
 const VIEWER_NAME_MAX_LENGTH = 18;
+const SERVICE_RESTART = 1012;
 const ACCESS_CHECK_INTERVAL = 5000;
 const CHAT_IMAGE_URL = /^\/uploads\/\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\.(?:jpg|png|webp)$/;
 const MAX_IMAGE_DIMENSION = 8192;
@@ -166,7 +167,12 @@ function attachPresence(server, auth, monitor = null) {
     broadcast(room, JSON.stringify({ type: 'presence', roomId, users: Array.from(users.values()) }));
   }
 
-  return webSocketServer;
+  /** 停止服务前正常关闭所有连接，客户端收到后立即开始重连 */
+  function closeAll() {
+    for (const socket of webSocketServer.clients) socket.close(SERVICE_RESTART, 'service restart');
+  }
+
+  return { closeAll };
 }
 
 function hasViewer(room, userId) {

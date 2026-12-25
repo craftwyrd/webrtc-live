@@ -1,12 +1,15 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useAppConfig } from '@/composables/useAppConfig'
 import { useNatMap } from '@/composables/useNatMap'
 import { isValidEip } from '@/lib/eip'
 import { formatBitrate } from '@/lib/publish'
+import { reconnectDelay } from '@/lib/reconnect'
 import { buildSourceUrl, DEFAULT_WHEP_PATH, isCurrentSiteHost } from '@/lib/whepUrl'
 
 const QUALITY_STORAGE_KEY = 'craftwyrd-live.playback-quality'
 export const SOURCE_QUALITY = 'source'
+/** WebRTC 短暂中断常常能自己恢复，先等一会儿再重连 */
+const DISCONNECT_GRACE = 4000
 
 /**
  * 观看页的播放源与线路：
@@ -37,7 +40,13 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
   const quality = ref(readStoredQuality())
   const starting = ref(false)
   const error = ref('')
+  /** 播放中断后正在自动重连（包括等待下一次尝试的间隔） */
+  const reconnecting = ref(false)
   let generation = 0
+  let retryTimer = null
+  let retryAttempts = 0
+  /** 这次播放成功连上过；一开始就连不上时不自动重试，直接显示原因 */
+  let established = false
   let disposed = false
 
   const sourceUrl = computed(() =>
@@ -83,6 +92,35 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
   const isConnecting = computed(() => starting.value || player.state.value === 'connecting')
   const canStart = computed(() => Boolean(sourceUrl.value && app.value && stream.value && isValidEip(eip.value)))
 
+  watch(player.state, (state) => {
+    if (state === 'connected') {
+      established = true
+      retryAttempts = 0
+      reconnecting.value = false
+      window.clearTimeout(retryTimer)
+    } else if (established && !starting.value) {
+      if (state === 'disconnected') scheduleReconnect(DISCONNECT_GRACE)
+      else if (state === 'failed' || state === 'closed') scheduleReconnect()
+    }
+  })
+  watch(player.stalled, (stalled) => {
+    if (stalled && established) scheduleReconnect(0)
+  })
+
+  function scheduleReconnect(delay = reconnectDelay(retryAttempts++)) {
+    if (disposed) return
+    reconnecting.value = true
+    window.clearTimeout(retryTimer)
+    retryTimer = window.setTimeout(connect, delay)
+  }
+
+  function endReconnect() {
+    window.clearTimeout(retryTimer)
+    retryAttempts = 0
+    established = false
+    reconnecting.value = false
+  }
+
   async function resolveEndpointForLine(target) {
     if (target === 'line2') {
       if (!ipv6Eip.value) throw new Error('IPv6 备用线路未配置')
@@ -107,7 +145,7 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
     host.value = ''
     rawUrl.value = DEFAULT_WHEP_PATH
     eip.value = mapping.eip
-    if (player.active.value) await start()
+    if (player.active.value || reconnecting.value) await start()
   }
 
   /** 切换画质；正在播放时重新拉流 */
@@ -118,11 +156,18 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
     } catch {
       // 隐私模式下无法保存，不影响本次播放
     }
-    if (player.active.value) await start()
+    if (player.active.value || reconnecting.value) await start()
   }
 
   async function start() {
     if (isConnecting.value || disposed) return
+    // 自动重连途中手动点"重新连接"，失败后仍继续自动重连
+    if (!reconnecting.value) endReconnect()
+    await connect()
+  }
+
+  async function connect() {
+    window.clearTimeout(retryTimer)
     const current = ++generation
     const stale = () => disposed || current !== generation
     starting.value = true
@@ -137,7 +182,12 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
     } catch (reason) {
       if (stale()) return
       error.value = reason?.message || String(reason)
-      if (reason?.status === 401 || reason?.status === 403) await onAccessError()
+      if (reason?.status === 401 || reason?.status === 403) {
+        endReconnect()
+        await onAccessError()
+      } else if (established) {
+        scheduleReconnect()
+      }
     } finally {
       if (current === generation) starting.value = false
     }
@@ -145,6 +195,7 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
 
   function stop() {
     generation += 1
+    endReconnect()
     starting.value = false
     error.value = ''
     player.stop()
@@ -189,6 +240,7 @@ export function usePlayback({ player, checkAccess, onAccessError }, initialApp, 
     lineLabel,
     sourceUrl,
     starting,
+    reconnecting,
     error,
     isLive,
     isConnecting,

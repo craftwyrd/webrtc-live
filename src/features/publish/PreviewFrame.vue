@@ -95,6 +95,13 @@ onBeforeUnmount(() => {
       <span v-if="live" class="live-pill absolute top-4 left-4">
         <Heart class="size-3 animate-beat" fill="currentColor" aria-hidden="true" />直播中
       </span>
+      <span
+        v-else-if="session.reconnecting.value"
+        class="absolute top-4 left-4 rounded-full bg-white px-3 py-1 text-xs font-bold text-pink-ink"
+        role="status"
+      >
+        连接中断，正在自动恢复直播…
+      </span>
       <span v-else class="absolute top-4 left-4 rounded-full bg-white px-3 py-1 text-xs font-bold text-muted">
         {{ publisher.previewing.value ? '预览中 · 未开播' : '未开播' }}
       </span>

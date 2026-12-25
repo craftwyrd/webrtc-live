@@ -1,6 +1,16 @@
 import { computed, onScopeDispose, ref } from 'vue'
-import { Room, RoomEvent, Track } from 'livekit-client'
+import { DisconnectReason, Room, RoomEvent, Track } from 'livekit-client'
 import { fetchVoiceToken } from '@/api/media'
+import { reconnectDelay } from '@/lib/reconnect'
+
+// 自动重进最多试 10 次（约一分半钟），超过后不再自动打开麦克风
+const REJOIN_LIMIT = 10
+/** 主动离开、在别处用同一身份加入、被移出时不自动重进 */
+const FINAL_REASONS = [
+  DisconnectReason.CLIENT_INITIATED,
+  DisconnectReason.DUPLICATE_IDENTITY,
+  DisconnectReason.PARTICIPANT_REMOVED,
+]
 
 /**
  * LiveKit 语音房：观众连麦、房间音量与单人音量、主播禁麦同步
@@ -15,12 +25,20 @@ export function useLiveKitVoice() {
   const roomVolume = ref(1)
   const participants = ref([])
   const activeSpeakerIds = ref([])
+  /** 当前 LiveKit 房间名；观看权限变更后会换成新的房间 */
+  const roomName = ref('')
 
   let room = null
   let audioContainer = null
   let microphoneProcessor = null
   let connectionGeneration = 0
   let tokenController = null
+  let joinOptions = null
+  let joined = false
+  let rejoinTimer = null
+  let rejoinAttempts = 0
+  /** 断线前麦克风开着，重进后恢复 */
+  let resumeMicrophone = false
   let lastAudibleRoomVolume = 1
   const attachedTracks = new Map()
   let participantVolumes = {}
@@ -36,13 +54,30 @@ export function useLiveKitVoice() {
 
   async function connect(options) {
     disconnect()
+    joinOptions = { ...options }
+    state.value = 'connecting'
+    message.value = '正在连接语音房'
+    try {
+      await join()
+    } catch (connectError) {
+      fail(connectError)
+      throw connectError
+    }
+  }
+
+  function fail(reason) {
+    disconnect()
+    state.value = 'error'
+    message.value = reason?.message || String(reason)
+    error.value = message.value
+  }
+
+  /** 换取令牌并进房；期间被取消则安静返回 */
+  async function join() {
+    const options = joinOptions
     const generation = connectionGeneration
     const controller = new AbortController()
     tokenController = controller
-    state.value = 'connecting'
-    message.value = '正在连接语音房'
-    error.value = ''
-
     try {
       const payload = await fetchVoiceToken(options, controller.signal)
       if (generation !== connectionGeneration) return
@@ -56,18 +91,37 @@ export function useLiveKitVoice() {
         currentRoom.disconnect()
         return
       }
+      joined = true
+      roomName.value = payload.roomName || ''
+      rejoinAttempts = 0
       state.value = 'connected'
       syncLocalMicrophonePermission()
       if (!microphoneBlocked.value) message.value = '已连接语音房，麦克风默认关闭'
       refreshParticipants()
-    } catch (connectError) {
-      if (generation !== connectionGeneration) return
-      state.value = 'error'
-      message.value = connectError.message || String(connectError)
-      error.value = message.value
-      disconnect(false)
-      throw connectError
+      if (resumeMicrophone && !microphoneBlocked.value) toggleMicrophone()
+      resumeMicrophone = false
+    } catch (joinError) {
+      if (generation === connectionGeneration) throw joinError
     }
+  }
+
+  /** 重新换令牌进房：LiveKit 自己的重连失败、房间被重建时使用；音量设置和麦克风开关保持不变 */
+  function rejoin() {
+    if (!joinOptions) return
+    resumeMicrophone ||= microphoneEnabled.value
+    teardown()
+    state.value = 'reconnecting'
+    message.value = '语音房正在重连…'
+    rejoinTimer = window.setTimeout(async () => {
+      rejoinAttempts += 1
+      try {
+        await join()
+      } catch (reason) {
+        const refused = reason?.status === 401 || reason?.status === 403
+        if (refused || rejoinAttempts >= REJOIN_LIMIT) fail(reason)
+        else rejoin()
+      }
+    }, reconnectDelay(rejoinAttempts))
   }
 
   function bindRoomEvents(currentRoom) {
@@ -100,12 +154,15 @@ export function useLiveKitVoice() {
         message.value = '语音房已连接'
       }
     })
-    currentRoom.on(RoomEvent.Disconnected, () => {
-      if (state.value !== 'idle') {
-        state.value = 'idle'
-        message.value = '已离开语音房'
+    currentRoom.on(RoomEvent.Disconnected, (reason) => {
+      // 进房途中失败由 join() 处理
+      if (room !== currentRoom || !joined) return
+      if (!FINAL_REASONS.includes(reason)) {
+        rejoin()
+        return
       }
-      refreshParticipants()
+      disconnect()
+      message.value = '已离开语音房'
     })
   }
 
@@ -271,8 +328,12 @@ export function useLiveKitVoice() {
     ]
   }
 
-  function disconnect(resetState = true) {
+  /** 断开并清理当前连接，保留音量设置 */
+  function teardown() {
     connectionGeneration += 1
+    joined = false
+    roomName.value = ''
+    window.clearTimeout(rejoinTimer)
     tokenController?.abort()
     tokenController = null
     for (const { track, elements } of attachedTracks.values()) {
@@ -291,16 +352,21 @@ export function useLiveKitVoice() {
     microphoneBlocked.value = false
     activeSpeakerIds.value = []
     participants.value = []
-    participantVolumes = {}
-    lastAudibleParticipantVolumes = {}
-    if (resetState) {
-      state.value = 'idle'
-      message.value = '语音房未连接'
-      error.value = ''
-    }
   }
 
-  onScopeDispose(() => disconnect(false))
+  function disconnect() {
+    teardown()
+    participantVolumes = {}
+    lastAudibleParticipantVolumes = {}
+    joinOptions = null
+    rejoinAttempts = 0
+    resumeMicrophone = false
+    state.value = 'idle'
+    message.value = '语音房未连接'
+    error.value = ''
+  }
+
+  onScopeDispose(teardown)
 
   return {
     state,
@@ -311,9 +377,11 @@ export function useLiveKitVoice() {
     microphoneGain,
     roomVolume,
     participants,
+    roomName,
     active: computed(() => ['connecting', 'connected', 'reconnecting'].includes(state.value)),
     attachAudioContainer,
     connect,
+    rejoin,
     toggleMicrophone,
     setMicrophoneGain,
     setRoomVolume,

@@ -4,6 +4,8 @@ import { EMPTY_CONNECTION, readConnectionStats } from '@/lib/connectionStats.mjs
 import { connectionLabel, waitForIceGathering } from '@/lib/webrtc'
 
 const STATS_INTERVAL = 1000
+/** 收到过画面后这么久没有新数据，就认为连接已经失效 */
+const STALL_TIMEOUT = 8000
 const EMPTY_STATS = Object.freeze({
   bitrate: 0,
   fps: 0,
@@ -32,6 +34,8 @@ export function useWhepPlayer() {
   const state = ref('idle')
   const message = ref('等待开始')
   const currentUrl = ref('')
+  /** 连接还在，但收不到数据了（例如服务重启后转码停止、被 SRS 断开） */
+  const stalled = ref(false)
   const stats = reactive({ ...EMPTY_STATS })
   const connection = reactive({ ...EMPTY_CONNECTION })
 
@@ -42,6 +46,7 @@ export function useWhepPlayer() {
   let connectionGeneration = 0
   let signalingController = null
   let previous = emptySample()
+  let received = { bytes: 0, at: 0 }
 
   function attachVideo(element) {
     videoElement = element
@@ -122,6 +127,8 @@ export function useWhepPlayer() {
     stopStats()
     Object.assign(stats, EMPTY_STATS)
     previous = { ...emptySample(), time: performance.now() }
+    received = { bytes: 0, at: performance.now() }
+    stalled.value = false
     statsTimer = window.setInterval(readStats, STATS_INTERVAL)
   }
 
@@ -137,9 +144,17 @@ export function useWhepPlayer() {
     if (current !== peerConnection) return
 
     let inboundVideo
+    let bytes = 0
     reports.forEach((report) => {
+      if (report.type === 'inbound-rtp') bytes += report.bytesReceived || 0
       if (report.type === 'inbound-rtp' && report.kind === 'video') inboundVideo = report
     })
+    if (bytes !== received.bytes) {
+      received = { bytes, at: performance.now() }
+      stalled.value = false
+    } else if (bytes > 0 && performance.now() - received.at > STALL_TIMEOUT) {
+      stalled.value = true
+    }
     if (inboundVideo) {
       const now = performance.now()
       const seconds = Math.max((now - previous.time) / 1000, 0.001)
@@ -189,6 +204,7 @@ export function useWhepPlayer() {
     signalingController?.abort()
     signalingController = null
     stopStats()
+    stalled.value = false
     Object.assign(connection, EMPTY_CONNECTION)
     if (peerConnection) {
       peerConnection.removeEventListener('connectionstatechange', handleConnectionState)
@@ -213,6 +229,7 @@ export function useWhepPlayer() {
     state,
     message,
     currentUrl,
+    stalled,
     stats,
     connection,
     active: computed(() => ['connecting', 'connected'].includes(state.value)),

@@ -21,6 +21,8 @@ export const DEFAULTS = Object.freeze({
   fadeSeconds: 0,
   showSystem: false,
   showImages: true,
+  /** 每条弹幕末尾的发送时间 */
+  showTime: false,
   alwaysOnTop: true,
   locked: false,
   /** 锁定时鼠标穿透到下面的窗口（游戏），只能用快捷键或托盘解锁 */
