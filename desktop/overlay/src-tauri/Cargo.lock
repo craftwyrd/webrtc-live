@@ -576,7 +576,7 @@ dependencies = [
 
 [[package]]
 name = "craftwyrd-overlay"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde_json",
  "tauri",
@@ -588,6 +588,8 @@ dependencies = [
  "tauri-plugin-store",
  "tauri-plugin-websocket",
  "tauri-plugin-window-state",
+ "webview2-com",
+ "windows-core",
 ]
 
 [[package]]

@@ -12,10 +12,16 @@
 
 导入的房主令牌只对当时的服务器和房间有效：可以进入私密直播间，也可以在观众列表里禁麦。令牌在网页同一个对话框里吊销。
 
-- **Ctrl+Shift+F10**：锁定 / 解锁浮窗（游戏里也能用）。锁定后不能拖动和缩放，工具栏只在鼠标悬停时出现。
+- **Ctrl+Shift+F10**：锁定 / 解锁浮窗（游戏里也能用）。锁定后不能拖动和缩放，工具栏只在鼠标悬停时出现；左上角改为显示自己的麦克风开关、谁在说话，断线时也写在这里。
+- **Ctrl+Shift+F9**：开 / 关麦克风，锁定和没锁定都能用，要先进入语音房。断线重连途中按也算数，连上后按最后一次的选择来。浮窗藏到托盘时用声音告诉你结果：升调是已开麦，降调是已闭麦，两声低音是没成功，打开浮窗能看到原因。
 - 设置里打开「锁定后鼠标穿透」时，锁定状态下点击会落到下面的游戏上，只能用快捷键或托盘菜单解锁。
+- 快捷键被其他软件占用时，启动时会提示，设置的「快捷键」里会标出来，关掉占用它的软件后点「重试」。这时开着鼠标穿透锁定，只能右键托盘图标选「锁定 / 解锁浮窗」来解锁。
 - 关闭窗口会隐藏到托盘；从托盘菜单退出。再次运行程序或点导入链接会唤出已经打开的窗口。
 - 设置保存在 `%APPDATA%\top.drivod.craftwyrd.overlay\`，窗口位置和大小自动记住。
+
+### 麦克风打不开
+
+语音条下面会写明原因，处理后点「重试」。程序启动时会直接允许自己使用麦克风，不再弹出 WebView2 的询问，以前点过「阻止」的也会恢复。只有 WebView2 太旧时仍会询问；这时点了「阻止」，要从托盘退出，删掉 `%LOCALAPPDATA%\top.drivod.craftwyrd.overlay\EBWebView` 后重新打开，开麦时选「允许」。上面的设置存在另一个文件夹，不会丢。
 
 ## 运行环境
 
@@ -38,10 +44,11 @@ npm run icons           # 修改 app-icon.svg 后重新生成图标（只保留 
 目录：
 
 - `src/composables/usePresence.js`：以只读身份（observer）连接 `/ws/presence`。浏览器 WebSocket 不能带 `Authorization` 头，所以走 Tauri 的 WebSocket 插件。
-- `src/composables/useVoice.js`：LiveKit 语音，逻辑与网页端 `useLiveKitVoice` 一致。
+- `src/composables/useVoice.js`：LiveKit 语音，进房、自动重进和禁麦与网页端 `useLiveKitVoice` 一致，麦克风的开关和出错处理是这里单独做的。开麦失败的说明在 `src/lib/microphone.js`。
+- `src/composables/useWindowControls.js`：置顶、锁定、鼠标穿透和两个全局快捷键。
 - `src/lib/server.js`：HTTP 请求走 Tauri 的 HTTP 插件，不受 CORS 限制。
 - `src/lib/importLink.js`：解析导入链接，格式与主项目 `src/lib/overlayLink.js` 一致。
-- `src-tauri/src/lib.rs`：托盘、关闭隐藏到托盘、单实例、链接协议注册、窗口位置记忆。
+- `src-tauri/src/lib.rs`：托盘、关闭隐藏到托盘、单实例、链接协议注册、窗口位置记忆、允许使用麦克风。
 
 ## 发布
 

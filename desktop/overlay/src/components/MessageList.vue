@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowDown } from '@lucide/vue'
 import { formatTime, initial, nameColor } from '@/lib/format'
 import { resolveAsset } from '@/lib/server'
@@ -12,23 +12,37 @@ const props = defineProps({
   serverUrl: { type: String, default: '' },
   /** 弹幕深色底；锁定玩游戏时可以关掉，只留描边文字 */
   bubbles: { type: Boolean, default: true },
+  locked: { type: Boolean, default: false },
 })
 
 const list = ref(null)
 const following = ref(true)
 const unread = ref(0)
+/** 上次滚动时列表的大小 */
+let seenSize = ''
 
 function onScroll() {
   const element = list.value
   if (!element) return
-  following.value = element.scrollHeight - element.scrollTop - element.clientHeight < 24
-  if (following.value) unread.value = 0
+  if (element.scrollHeight - element.scrollTop - element.clientHeight < 24) {
+    following.value = true
+    unread.value = 0
+  } else if (sizeOf(element) === seenSize) {
+    // 缩放窗口也会触发滚动事件，列表大小没变才算主播在翻旧弹幕
+    following.value = false
+  }
+  seenSize = sizeOf(element)
+}
+
+function sizeOf(element) {
+  return `${element.clientWidth}x${element.clientHeight}`
 }
 
 function scrollToEnd(smooth = false) {
   const element = list.value
   if (!element) return
   element.scrollTo({ top: element.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+  seenSize = sizeOf(element)
   unread.value = 0
   following.value = true
 }
@@ -37,7 +51,13 @@ function scrollToEnd(smooth = false) {
 watch(
   () => props.messages.at(-1)?.id,
   async (id, previous) => {
-    if (!id || id === previous) return
+    if (!id) {
+      // 清屏后没有旧弹幕可看，重新跟着最新的走
+      following.value = true
+      unread.value = 0
+      return
+    }
+    if (id === previous) return
     if (following.value) {
       await nextTick()
       scrollToEnd()
@@ -47,6 +67,21 @@ watch(
   },
   { flush: 'post' },
 )
+
+// 调大字号、显示图片和时间、缩小窗口、上面冒出提示条都会把最新的弹幕挤到看不见的地方
+function keepAtEnd() {
+  if (following.value) scrollToEnd()
+}
+// 锁定后可能点不到「N 条新弹幕」，直接回到最新的
+watch(
+  () => props.locked,
+  (locked) => locked && scrollToEnd(),
+  { flush: 'post' },
+)
+watch(() => [props.fontSize, props.showImages, props.showTime], keepAtEnd, { flush: 'post' })
+const resizeObserver = new ResizeObserver(keepAtEnd)
+onMounted(() => resizeObserver.observe(list.value))
+onBeforeUnmount(() => resizeObserver.disconnect())
 </script>
 
 <template>
@@ -88,12 +123,14 @@ watch(
             <span class="font-bold text-outline" :style="{ color: nameColor(message.color) }">{{ message.name }}</span>
             <span class="mx-1 text-faint" aria-hidden="true">·</span>
             <span class="break-words text-ink text-outline">{{ message.text }}</span>
+            <!-- 最高 9rem（max-h-36）。按图片宽高先占好位置，否则加载完会把最新的弹幕顶出去，还会被当成主播在翻旧弹幕 -->
             <img
               v-if="message.contentType === 'image' && showImages"
               :src="resolveAsset(serverUrl, message.imageUrl)"
               :width="message.width"
               :height="message.height"
-              class="mt-1 block h-auto max-h-36 w-auto max-w-full rounded-xl object-contain"
+              :style="{ width: `min(${message.width}px, ${(9 * message.width) / message.height}rem)` }"
+              class="mt-1 block h-auto max-h-36 max-w-full rounded-xl object-contain"
               alt="观众发送的图片"
               loading="lazy"
               draggable="false"

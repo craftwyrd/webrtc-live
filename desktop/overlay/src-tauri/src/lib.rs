@@ -11,6 +11,39 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+/// 直接允许浮窗自己的页面使用麦克风，不弹 WebView2 的询问；以前点过「阻止」的也会改回来。
+/// 太旧的 WebView2 没有这个接口，仍然会询问。
+#[cfg(windows)]
+fn allow_microphone(webview: &tauri::Webview, url: &tauri::Url) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Profile4, ICoreWebView2_13, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    };
+    use webview2_com::SetPermissionStateCompletedHandler;
+    use windows_core::{Interface, HSTRING};
+
+    let origin = HSTRING::from(url.origin().ascii_serialization());
+    let _ = webview.with_webview(move |platform| {
+        let allow = || -> windows_core::Result<()> {
+            unsafe {
+                platform
+                    .controller()
+                    .CoreWebView2()?
+                    .cast::<ICoreWebView2_13>()?
+                    .Profile()?
+                    .cast::<ICoreWebView2Profile4>()?
+                    .SetPermissionState(
+                        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+                        &origin,
+                        COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                        &SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(()))),
+                    )
+            }
+        };
+        let _ = allow();
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -26,6 +59,12 @@ pub fn run() {
                 .with_state_flags(StateFlags::POSITION | StateFlags::SIZE)
                 .build(),
         )
+        .on_page_load(|webview, payload| {
+            #[cfg(windows)]
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                allow_microphone(webview, payload.url());
+            }
+        })
         .setup(|app| {
             // 便携版没有安装程序，启动时在当前用户下注册 craftwyrd-overlay:// 协议
             #[cfg(desktop)]

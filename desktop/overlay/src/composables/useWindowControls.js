@@ -1,14 +1,34 @@
-import { watch } from 'vue'
+import { reactive, watch } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { listen } from '@tauri-apps/api/event'
 import { register, unregister } from '@tauri-apps/plugin-global-shortcut'
 import { settings } from './useSettings'
 
-export const LOCK_SHORTCUT = 'CommandOrControl+Shift+F10'
-
 /** 浮窗本身的行为：置顶、锁定（禁止拖动和缩放）、锁定时鼠标穿透、全局快捷键、托盘菜单 */
-export function useWindowControls() {
+export function useWindowControls({ onMicrophone }) {
   const appWindow = getCurrentWindow()
+  /** 全局快捷键；taken 表示被其他软件占用，按了没有反应 */
+  const shortcuts = reactive({
+    lock: { label: '锁定 / 解锁浮窗', keys: 'Ctrl+Shift+F10', taken: false },
+    microphone: { label: '开关麦克风', keys: 'Ctrl+Shift+F9', taken: false },
+  })
+  const actions = { lock: toggleLock, microphone: onMicrophone }
+
+  /** 返回是否可用；两个快捷键分开注册，一个被占用不影响另一个 */
+  async function registerShortcut(id) {
+    const shortcut = shortcuts[id]
+    // 开发时热重载会重复注册，先注销
+    await unregister(shortcut.keys).catch(() => {})
+    try {
+      await register(shortcut.keys, (event) => {
+        if (event.state === 'Pressed') actions[id]()
+      })
+      shortcut.taken = false
+    } catch {
+      shortcut.taken = true
+    }
+    return !shortcut.taken
+  }
 
   async function applyLock() {
     await appWindow.setResizable(!settings.locked).catch(() => {})
@@ -33,6 +53,11 @@ export function useWindowControls() {
     appWindow.hide().catch(() => {})
   }
 
+  /** 藏到托盘时为 false */
+  function isVisible() {
+    return appWindow.isVisible().catch(() => true)
+  }
+
   async function install() {
     watch(
       () => settings.alwaysOnTop,
@@ -41,12 +66,8 @@ export function useWindowControls() {
     )
     watch(() => [settings.locked, settings.clickThrough], applyLock, { immediate: true })
     await listen('tray-toggle-lock', toggleLock)
-    // 开发时热重载会重复注册，先注销
-    await unregister(LOCK_SHORTCUT).catch(() => {})
-    await register(LOCK_SHORTCUT, (event) => {
-      if (event.state === 'Pressed') toggleLock()
-    }).catch(() => {})
+    await Promise.all(Object.keys(shortcuts).map(registerShortcut))
   }
 
-  return { install, toggleLock, startDrag, startResize, hide }
+  return { shortcuts, install, registerShortcut, toggleLock, startDrag, startResize, hide, isVisible }
 }

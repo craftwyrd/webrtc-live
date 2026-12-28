@@ -60,7 +60,7 @@ export function usePresence() {
     } catch (error) {
       if (current !== generation) return
       const text = String(error?.message || error)
-      fail(current, /401|403/.test(text) ? '没有观看权限，请在网页推流页重新导入' : '连不上服务器，正在重试')
+      fail(current, /401|403/.test(text) ? '没有观看权限，请在网页推流页重新导入' : '弹幕连不上服务器，正在重试')
     }
   }
 
@@ -112,7 +112,7 @@ export function usePresence() {
     socket = null
     clearInterval(heartbeat)
     if (frame?.code === POLICY_VIOLATION) fail(current, '没有观看权限，请在网页推流页重新导入', 15000)
-    else fail(current, '连接中断，正在重连')
+    else fail(current, '弹幕连接中断，正在重连')
   }
 
   function fail(current, text, delay = retryDelay) {
