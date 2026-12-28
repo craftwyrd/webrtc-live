@@ -62,3 +62,8 @@ export function initial(name) {
 export function watchLocation(app, stream) {
   return { path: '/watch', query: { app, stream } }
 }
+
+/** 可以发给别人的完整观看链接 */
+export function watchUrl(app, stream) {
+  return `${window.location.origin}/watch?${new URLSearchParams({ app, stream })}`
+}

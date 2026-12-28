@@ -3,7 +3,7 @@ import { uploadChatImage } from '@/api/media'
 import { fetchRoom, fetchWatchAccess } from '@/api/rooms'
 import { imageExtension, prepareChatImage } from '@/lib/chatImage'
 import { formatClock } from '@/lib/format'
-import { persistentId, uniqueId } from '@/lib/ids'
+import { persistentId, renewPersistentId, uniqueId } from '@/lib/ids'
 import { reconnectDelay } from '@/lib/reconnect'
 import { createDefaultRoom, isRoomColor, roomKey } from '@/lib/rooms'
 import { randomViewerName } from '@/lib/viewerNames'
@@ -13,6 +13,8 @@ const VIEWER_ID_STORAGE_KEY = 'craftwyrd-live.viewer-id'
 const CONNECTION_ID_STORAGE_KEY = 'craftwyrd-live.connection-id'
 const DEFAULT_COLOR = 'pink'
 const PROFILE_TIMEOUT = 5000
+/** 服务端：同一个连接编号又连了一次，旧的被断开 */
+const CONNECTION_REPLACED = 4000
 
 export const CHAT_TEXT_MAX_LENGTH = 50
 export const VIEWER_NAME_MIN_LENGTH = 2
@@ -55,7 +57,7 @@ export function useWatchRoom() {
   if (!storedProfile) persistProfile(initialProfile)
 
   const visitorId = persistentId(window.localStorage, VIEWER_ID_STORAGE_KEY, 'viewer')
-  const connectionId = persistentId(window.sessionStorage, CONNECTION_ID_STORAGE_KEY, 'connection')
+  const connectionId = ref(persistentId(window.sessionStorage, CONNECTION_ID_STORAGE_KEY, 'connection'))
 
   const roomMeta = reactive(createDefaultRoom())
   const currentRoomKey = ref(roomMeta.id)
@@ -85,8 +87,16 @@ export function useWatchRoom() {
   let roomLoadGeneration = 0
   let disposed = false
   const profileRequests = new Map()
+  /** 最近一次读到或存下的本地昵称，用来发现别的标签页改过 */
+  let knownProfile = initialProfile
+  /** 本地清空过的消息。重连后服务端会把最近的聊天再发一遍，不能让它们回来 */
+  const clearedIds = new Set()
 
-  const presenceIdentity = computed(() => ({ roomId: currentRoomKey.value, userId: visitorId, connectionId }))
+  const presenceIdentity = computed(() => ({
+    roomId: currentRoomKey.value,
+    userId: visitorId,
+    connectionId: connectionId.value,
+  }))
 
   /** 检查观看权限；切换房间时会重置房间状态。并发调用共享同一个请求 */
   function checkAccess(app, stream) {
@@ -103,6 +113,9 @@ export function useWatchRoom() {
       live.value = null
       disconnectPresence()
       messages.value = []
+      clearedIds.clear()
+      // 上个房间因为重名加的数字后缀不带过来
+      Object.assign(viewerProfile, readStoredProfile())
       Object.assign(roomMeta, createDefaultRoom(app, stream))
       currentRoomKey.value = nextKey
     }
@@ -177,6 +190,8 @@ export function useWatchRoom() {
     if (normalized.length < VIEWER_NAME_MIN_LENGTH) throw new Error(`昵称至少需要 ${VIEWER_NAME_MIN_LENGTH} 个字`)
     if (presenceSocket?.readyState !== WebSocket.OPEN) throw new Error('房间还在连接中，请稍后再试')
     const nextColor = isRoomColor(color) ? color : viewerProfile.color
+    // 没改名字时，显示的名字可能带着服务端加的数字后缀，存的仍是自己起的那个
+    const savedName = (normalized === viewerProfile.name && readStoredProfile()?.name) || normalized
     const requestId = uniqueId('profile')
 
     await new Promise((resolve, reject) => {
@@ -195,17 +210,32 @@ export function useWatchRoom() {
     })
     viewerProfile.name = normalized
     viewerProfile.color = nextColor
-    persistProfile(viewerProfile)
+    knownProfile = { name: savedName, color: nextColor }
+    persistProfile(knownProfile)
+  }
+
+  /** 断线期间在别的标签页改了昵称，重连时要跟上，不能又改回去；没改过就不动，保留重名时加的数字后缀 */
+  function adoptStoredProfile() {
+    const stored = readStoredProfile()
+    if (!stored) return
+    for (const field of ['name', 'color']) {
+      if (stored[field] !== knownProfile[field]) viewerProfile[field] = stored[field]
+    }
+    knownProfile = stored
   }
 
   function handlePresenceMessage(message) {
     if (message.roomId !== currentRoomKey.value) return
     switch (message.type) {
-      case 'presence':
+      case 'presence': {
         onlineUsers.value = message.users.sort(
           (left, right) => Number(right.id === visitorId) - Number(left.id === visitorId),
         )
+        // 重名时服务端会在昵称后加数字，在其他标签页改了资料也会同步过来。这里只跟着显示，不存到本地
+        const self = message.users.find((user) => user.id === visitorId)
+        if (self) Object.assign(viewerProfile, { name: self.name, color: self.color })
         break
+      }
       case 'chat_history':
         mergeHistory(message.messages)
         break
@@ -224,9 +254,9 @@ export function useWatchRoom() {
     }
   }
 
-  /** 重连后只补上缺少的消息：服务重启会清空服务端记录，不能把已经看到的聊天也清掉 */
+  /** 重连后只补上没见过的消息：服务重启会清空服务端记录，不能把已经看到的聊天也清掉 */
   function mergeHistory(history) {
-    const known = new Set(messages.value.map((message) => message.id))
+    const known = new Set([...clearedIds, ...messages.value.map((message) => message.id)])
     messages.value = [...messages.value, ...history.filter((message) => !known.has(message.id)).map(normalizeMessage)]
   }
 
@@ -238,14 +268,14 @@ export function useWatchRoom() {
     rejectProfileRequests('房间连接已切换，请重试')
     presenceSocket?.close()
     presenceConnected.value = false
-    onlineUsers.value = []
+    adoptStoredProfile()
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const query = new URLSearchParams({
       app,
       stream,
       userId: visitorId,
-      connectionId,
+      connectionId: connectionId.value,
       name: viewerProfile.name,
       color: viewerProfile.color,
     })
@@ -267,10 +297,14 @@ export function useWatchRoom() {
       }
       handlePresenceMessage(message)
     })
-    socket.addEventListener('close', () => {
+    socket.addEventListener('close', (event) => {
       if (generation !== presenceGeneration) return
+      // “复制标签页”会连编号一起复制，换一个再连，否则两个标签页会一直互相挤掉
+      if (event.code === CONNECTION_REPLACED) {
+        connectionId.value = renewPersistentId(window.sessionStorage, CONNECTION_ID_STORAGE_KEY, 'connection')
+      }
+      // 在线名单先留着，等连上后更新，免得人数闪成 0
       presenceConnected.value = false
-      onlineUsers.value = []
       rejectProfileRequests('房间连接已断开，请重试')
       reconnectTimer = window.setTimeout(async () => {
         if (generation !== presenceGeneration) return
@@ -331,6 +365,7 @@ export function useWatchRoom() {
   }
 
   function clearMessages() {
+    for (const message of messages.value) clearedIds.add(message.id)
     messages.value = [{ id: uniqueId('message'), type: 'system', text: '聊天记录已在本地清空' }]
   }
 

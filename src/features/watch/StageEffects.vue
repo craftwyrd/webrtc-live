@@ -2,7 +2,7 @@
 import { useWatchContext } from './context'
 import { DANMU_LANES } from './useDanmu'
 
-/** 盖在画面上的飞行弹幕与比心动画，数据来自 usePlayerControls */
+/** 盖在画面上的弹幕与比心动画，数据来自 usePlayerControls */
 defineProps({
   danmu: { type: Array, required: true },
   hearts: { type: Array, required: true },
@@ -11,6 +11,13 @@ defineProps({
 defineEmits(['danmuEnd', 'heartEnd'])
 
 const { room } = useWatchContext()
+
+function reportStart(element, item) {
+  element.getAnimations()[0]?.ready.then(
+    ({ startTime }) => item.started(startTime),
+    () => {}, // 起步前就被清空了
+  )
+}
 </script>
 
 <template>
@@ -21,7 +28,8 @@ const { room } = useWatchContext()
         v-for="item in danmu"
         :key="item.key"
         :class="['danmu', item.message.authorId === room.viewerProfile.id && 'danmu-mine']"
-        :style="{ top: `${4 + (item.lane * 80) / DANMU_LANES}%` }"
+        :style="{ top: `${4 + (item.lane * 80) / DANMU_LANES}%`, '--duration': `${item.duration}ms` }"
+        @animationstart="reportStart($event.target, item)"
         @animationend="$emit('danmuEnd', item.key)"
       >
         {{ item.text }}
@@ -60,7 +68,7 @@ const { room } = useWatchContext()
   text-shadow:
     0 1px 3px rgb(80 20 50 / 0.9),
     0 0 8px rgb(80 20 50 / 0.5);
-  animation: danmu-fly 9s linear forwards;
+  animation: danmu-fly var(--duration) linear forwards;
   will-change: transform;
 }
 
@@ -74,6 +82,24 @@ const { room } = useWatchContext()
 @keyframes danmu-fly {
   to {
     transform: translateX(calc(-100cqw - 100%));
+  }
+}
+
+/* 减少动态效果时不飞行，居中停留几秒后消失。全局样式会把动画时长压到接近 0，这里要盖过它 */
+@media (prefers-reduced-motion: reduce) {
+  .danmu {
+    left: 50%;
+    max-width: 92%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transform: translateX(-50%);
+    animation: danmu-hold var(--duration) linear forwards !important;
+  }
+}
+
+@keyframes danmu-hold {
+  to {
+    opacity: 1;
   }
 }
 

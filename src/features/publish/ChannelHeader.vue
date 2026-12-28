@@ -1,10 +1,12 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { KeyRound, MessagesSquare, PencilLine, ShieldCheck } from '@lucide/vue'
+import { Copy, KeyRound, MessagesSquare, PencilLine, ShieldCheck } from '@lucide/vue'
 import { fetchRoom } from '@/api/rooms'
 import { useAuth } from '@/composables/useAuth'
+import { useToast } from '@/composables/useToast'
+import { copyText } from '@/lib/clipboard'
 import { formatDateTime } from '@/lib/format'
-import { createDefaultRoom } from '@/lib/rooms'
+import { createDefaultRoom, watchUrl } from '@/lib/rooms'
 import UiAvatar from '@/components/ui/UiAvatar.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -17,6 +19,7 @@ import { usePublishSession } from './usePublishSession'
 
 const session = usePublishSession()
 const { user } = useAuth()
+const { toast } = useToast()
 const room = ref(null)
 const dialog = ref('')
 let version = 0
@@ -51,6 +54,15 @@ async function loadRoom() {
   }
 }
 
+async function copyWatchLink() {
+  try {
+    await copyText(watchUrl(grant.value.app, grant.value.stream))
+    toast.success('观看链接已复制')
+  } catch (reason) {
+    toast.error(reason.message)
+  }
+}
+
 function dialogModel(name) {
   return computed({
     get: () => dialog.value === name,
@@ -76,9 +88,15 @@ const overlayOpen = dialogModel('overlay')
           {{ room.visibility === 'private' ? '私密房间' : '公开房间' }}
         </UiBadge>
       </div>
-      <p class="mt-1.5 text-[13px] text-muted">
-        房间地址 <code class="font-mono">{{ grant.roomId }}</code> · 把观看链接发给朋友就能来玩啦
-      </p>
+      <div class="mt-1 flex flex-wrap items-center gap-x-1 text-[13px] text-muted">
+        <p>
+          房间地址 <code class="font-mono">{{ grant.roomId }}</code>
+          <template v-if="room.visibility === 'private'"> · 受邀的朋友登录后能看</template>
+        </p>
+        <UiButton size="sm" variant="plain" class="!px-2.5 lg:!min-h-7" @click="copyWatchLink">
+          <Copy class="size-3.5" aria-hidden="true" />复制观看链接
+        </UiButton>
+      </div>
     </div>
     <div class="flex flex-wrap gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:*:px-1 max-sm:*:text-[13px]">
       <UiButton v-if="grant.mode === 'permanent'" variant="ghost" @click="dialog = 'profile'">

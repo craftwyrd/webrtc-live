@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import { DropdownMenuLabel, DropdownMenuSeparator } from 'reka-ui'
 import { ChevronDown, KeyRound, LogOut, ShieldCheck } from '@lucide/vue'
 import { signOut, useAuth } from '@/composables/useAuth'
@@ -22,8 +22,11 @@ async function logout() {
   signingOut.value = true
   const next = route.fullPath
   try {
+    // 先离开当前页面：正在直播或有内容没保存时页面会先问一下，选择留下就不退出。
+    // 登录页没加载出来由路由处理（刚发新版时会换成新页面），这里照样要退出
+    const failure = await router.replace({ path: '/login', query: { next } }).catch(() => null)
+    if (isNavigationFailure(failure, NavigationFailureType.aborted)) return
     await signOut()
-    await router.replace({ path: '/login', query: { next } })
   } catch (reason) {
     toast.error(reason.message || '退出失败，请重试')
   } finally {

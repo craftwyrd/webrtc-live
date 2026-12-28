@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { Trash2 } from '@lucide/vue'
+import { useBackClose } from '@/composables/useBackClose'
 import { useToast } from '@/composables/useToast'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiConfirm from '@/components/ui/UiConfirm.vue'
@@ -9,6 +10,7 @@ import UiTabs from '@/components/ui/UiTabs.vue'
 import AudienceList from './AudienceList.vue'
 import ChatComposer from './ChatComposer.vue'
 import ChatMessage from './ChatMessage.vue'
+import ChatUnreadButton from './ChatUnreadButton.vue'
 import VoiceDock from './VoiceDock.vue'
 import { useWatchContext } from './context'
 import { useChatFeed } from './useChatFeed'
@@ -18,9 +20,10 @@ const tab = defineModel('tab', { type: String, default: 'chat' })
 
 const { room } = useWatchContext()
 const { toast } = useToast()
-const { messageList, scrollToBottom, handleScroll, previewImage, closePreview } = useChatFeed(room.messages)
+const { messageList, unread, scrollToBottom, handleScroll, previewImage, closePreview } = useChatFeed(room.messages)
 const composer = ref(null)
 const confirmClear = ref(false)
+useBackClose(confirmClear, () => (confirmClear.value = false))
 
 const tabs = computed(() => [
   { value: 'chat', label: '聊天' },
@@ -65,27 +68,30 @@ defineExpose({ reset })
 
       <template #chat>
         <VoiceDock />
-        <div
-          ref="messageList"
-          class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pt-2 pb-3"
-          role="log"
-          aria-live="polite"
-          aria-relevant="additions"
-          @scroll.passive="handleScroll"
-        >
-          <UiEmpty
-            v-if="!room.messages.value.length"
-            title="还没有人说话"
-            description="打个招呼吧，大家都在等第一句呢"
-            kao="(｡･ω･｡)ﾉ♡"
-          />
-          <ChatMessage
-            v-for="message in room.messages.value"
-            :key="message.id"
-            :message="message"
-            :mine="message.authorId === room.viewerProfile.id"
-            @preview="previewImage"
-          />
+        <div class="relative flex min-h-0 flex-1 flex-col">
+          <div
+            ref="messageList"
+            class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pt-2 pb-3"
+            role="log"
+            aria-live="polite"
+            aria-relevant="additions"
+            @scroll.passive="handleScroll"
+          >
+            <UiEmpty
+              v-if="!room.messages.value.length"
+              title="还没有人说话"
+              description="打个招呼吧，大家都在等第一句呢"
+              kao="(｡･ω･｡)ﾉ♡"
+            />
+            <ChatMessage
+              v-for="message in room.messages.value"
+              :key="message.id"
+              :message="message"
+              :mine="message.authorId === room.viewerProfile.id"
+              @preview="previewImage"
+            />
+          </div>
+          <ChatUnreadButton :count="unread" @click="scrollToBottom(true)" />
         </div>
         <ChatComposer ref="composer" @sent="scrollToBottom(true)" />
       </template>

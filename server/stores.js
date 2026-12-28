@@ -1,7 +1,7 @@
 'use strict';
 
 const { readJsonFile, writeJsonFile } = require('./lib/json-file');
-const { hostProfile, roomKey } = require('./lib/rooms');
+const { DEFAULT_HOST_NAME, hostProfile, roomKey } = require('./lib/rooms');
 
 /**
  * 路由器上报的最新 NATMap 映射。
@@ -45,6 +45,11 @@ class RoomStore {
   async read(app, stream) {
     const row = this.statements.read.get(roomKey(app, stream));
     return row ? toRoom(row) : null;
+  }
+
+  /** 主播显示名，聊天用它防止观众冒充。同步读取：改名和紧接着的聊天要按先后顺序处理 */
+  hostName(app, stream) {
+    return this.statements.read.get(roomKey(app, stream))?.host_name || DEFAULT_HOST_NAME;
   }
 
   async write(room) {

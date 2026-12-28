@@ -1,7 +1,8 @@
-import { readonly, ref } from 'vue'
+import { readonly, ref, shallowRef } from 'vue'
 
 const DEFAULT_DURATION = 2600
 const toasts = ref([])
+const container = shallowRef(null)
 let nextId = 1
 
 /**
@@ -24,6 +25,14 @@ const toast = Object.assign(show, {
   error: (message, options) => show(message, { ...options, tone: 'error', duration: options?.duration ?? 4200 }),
 })
 
+/**
+ * 把提示条放进指定的元素，例如旋转过的画面；传 null 还原。没有指定时会自动跟随全屏元素
+ * @param {HTMLElement | null} element
+ */
+export function setToastContainer(element) {
+  container.value = element
+}
+
 export function useToast() {
-  return { toasts: readonly(toasts), toast, dismiss }
+  return { toasts: readonly(toasts), container, toast, dismiss }
 }

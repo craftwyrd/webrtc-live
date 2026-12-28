@@ -1,10 +1,9 @@
-import { onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import PhotoSwipeLightbox from 'photoswipe/lightbox'
 import 'photoswipe/style.css'
+import { useBackClose } from './useBackClose'
 
-/**
- * 单张图片预览。打开时压入一条历史记录，手机上按返回键会关闭预览而不是离开页面
- */
+/** 单张图片预览，按返回键会关闭预览而不是离开页面 */
 export function useImageLightbox() {
   const lightbox = new PhotoSwipeLightbox({
     pswpModule: () => import('photoswipe'),
@@ -31,37 +30,13 @@ export function useImageLightbox() {
     paddingFn: () => ({ top: 18, right: 18, bottom: 18, left: 18 }),
   })
 
-  let historyActive = false
-  let closingFromHistory = false
+  const previewing = ref(false)
+  useBackClose(previewing, close, { desktop: true })
+  lightbox.on('beforeOpen', () => (previewing.value = true))
+  lightbox.on('close', () => (previewing.value = false))
 
-  lightbox.on('beforeOpen', () => {
-    window.history.pushState({ ...window.history.state, imagePreview: true }, '', window.location.href)
-    historyActive = true
-  })
-  lightbox.on('close', () => {
-    if (historyActive && !closingFromHistory) {
-      historyActive = false
-      window.history.back()
-    }
-    closingFromHistory = false
-  })
-
-  function handlePopState() {
-    if (!historyActive) return
-    historyActive = false
-    closingFromHistory = true
-    lightbox.pswp?.close()
-  }
-
-  onMounted(() => {
-    lightbox.init()
-    window.addEventListener('popstate', handlePopState)
-  })
-  onBeforeUnmount(() => {
-    window.removeEventListener('popstate', handlePopState)
-    historyActive = false
-    lightbox.destroy()
-  })
+  onMounted(() => lightbox.init())
+  onBeforeUnmount(() => lightbox.destroy())
 
   /** @param {{ src: string, width: number, height: number, alt?: string }} image */
   function open(image) {
@@ -69,7 +44,10 @@ export function useImageLightbox() {
   }
 
   function close() {
-    lightbox.pswp?.close()
+    const { pswp } = lightbox
+    // 打开动画期间 PhotoSwipe 不响应关闭，等动画结束再关
+    if (pswp?.opener.isOpening) pswp.on('openingAnimationEnd', () => pswp.close())
+    else pswp?.close()
   }
 
   return { open, close }

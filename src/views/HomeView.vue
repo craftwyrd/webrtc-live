@@ -13,6 +13,8 @@ import OfflineRoomItem from '@/features/home/OfflineRoomItem.vue'
 import RoomCard from '@/features/home/RoomCard.vue'
 
 const REFRESH_INTERVAL = 15000
+// 连续约 1 分钟（到第 4 次自动刷新）都拿不到，才当作直播状态未知
+const STATUS_GRACE = REFRESH_INTERVAL * 3.5
 const FILTERS = [
   { value: 'all', label: '全部' },
   { value: 'public', label: '公开' },
@@ -29,6 +31,8 @@ const error = ref('')
 const filter = ref('all')
 const search = ref('')
 let timer = null
+/** 上次拿到直播状态的时间 */
+let statusAt = 0
 
 const greeting = computed(() => {
   const hour = new Date().getHours()
@@ -57,17 +61,24 @@ const liveCount = computed(() => {
   return rooms.value.filter((room) => room.live).length
 })
 
+/** 偶尔拿不到时沿用上次的结果，房间不会一下子全变成“状态未知” */
+function keepStatus() {
+  return statusAvailable.value && Date.now() - statusAt < STATUS_GRACE
+}
+
 async function refresh() {
   if (loading.value) return
   loading.value = true
   try {
     const directory = await fetchDirectory()
+    error.value = ''
+    if (directory.liveStatusAvailable) statusAt = Date.now()
+    else if (keepStatus()) return
     rooms.value = directory.rooms || []
     statusAvailable.value = Boolean(directory.liveStatusAvailable)
-    error.value = ''
   } catch (reason) {
     error.value = reason.message
-    statusAvailable.value = false
+    statusAvailable.value = keepStatus()
   } finally {
     loaded.value = true
     loading.value = false
@@ -150,7 +161,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
             type="search"
             aria-label="搜索直播间或主播"
             placeholder="找房间，或找主播～"
-            class="w-[200px] bg-transparent text-sm text-ink outline-none max-sm:w-full max-sm:text-base"
+            class="w-[200px] bg-transparent text-sm text-ink outline-none max-sm:w-full pointer-coarse:text-base"
           />
         </label>
         <UiButton icon variant="ghost" aria-label="刷新直播间列表" :disabled="loading" @click="refresh">
@@ -160,8 +171,13 @@ onBeforeUnmount(() => window.clearInterval(timer))
     </div>
 
     <p v-if="error" class="mb-5 flex items-center gap-3 rounded-2xl t-danger px-4 py-3 text-sm" role="alert">
-      {{ error }}
-      <UiButton size="sm" variant="ghost" class="ml-auto" @click="refresh">重试</UiButton>
+      <span>
+        {{ error }}
+        <span v-if="rooms.length" class="block text-xs">
+          {{ statusAvailable ? '先显示上次刷新的结果' : '直播状态暂时未知，房间仍然可以进入哦' }}
+        </span>
+      </span>
+      <UiButton size="sm" variant="ghost" class="ml-auto flex-none" @click="refresh">重试</UiButton>
     </p>
     <p v-else-if="loaded && !statusAvailable" class="mb-5 rounded-2xl t-butter px-4 py-3 text-sm" role="status">
       暂时拿不到直播状态，房间仍然可以进入哦。
@@ -187,6 +203,12 @@ onBeforeUnmount(() => window.clearInterval(timer))
         class="col-span-full rounded-[28px] border-2 border-dashed border-pink-300 bg-white/70"
       >
         <UiEmpty v-if="!loaded" title="正在找直播间…" kao="(っ˘ω˘ς )" />
+        <UiEmpty
+          v-else-if="!statusAvailable && !rooms.length"
+          title="暂时读不到直播间"
+          description="每 15 秒会自动重试，也可以手动刷新"
+          kao="(｡•́︿•̀｡)"
+        />
         <UiEmpty
           v-else-if="search || filter !== 'all'"
           title="这里空空的呢"

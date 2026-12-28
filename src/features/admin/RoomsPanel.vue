@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ArrowUpRight, Check, Plus, RefreshCw } from '@lucide/vue'
 import { fetchRoom, fetchRooms, saveRoom } from '@/api/rooms'
 import { useToast } from '@/composables/useToast'
@@ -8,6 +9,7 @@ import { SEGMENT_PATTERN } from '@/lib/publish'
 import UiAvatar from '@/components/ui/UiAvatar.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiCard from '@/components/ui/UiCard.vue'
+import UiConfirm from '@/components/ui/UiConfirm.vue'
 import UiEmpty from '@/components/ui/UiEmpty.vue'
 import UiField from '@/components/ui/UiField.vue'
 
@@ -30,7 +32,16 @@ const saving = ref(false)
 const error = ref('')
 const isNew = ref(false)
 const draft = reactive({ app: '', stream: '', title: '', description: '', hostName: '', color: 'pink' })
+/** 最近一次读取或保存时的内容 */
+const original = ref({ ...draft })
+const discardOpen = ref(false)
+/** 确认框里还没做出的选择：true 放弃修改，false 继续编辑，null 不用选了 */
+let decision = null
+let settle = null
 
+const changedFields = computed(() => Object.keys(draft).filter((key) => draft[key] !== original.value[key]))
+/** 请求返回时会覆盖表单，这期间不能换房间，也不能继续改 */
+const busy = computed(() => saving.value || loading.value)
 const selectedKey = computed(() => roomKey(draft.app, draft.stream))
 const keyValid = computed(() => SEGMENT_PATTERN.test(draft.app) && SEGMENT_PATTERN.test(draft.stream))
 
@@ -47,7 +58,37 @@ function hydrate(room) {
     hostName: room.host.name,
     color: room.host.color,
   })
+  original.value = { ...draft }
 }
+
+function answer(discard) {
+  settle?.(discard)
+  settle = null
+}
+
+/** 有没保存的修改时先问一句，返回能不能丢掉它们 */
+function canDiscard(fields = changedFields.value) {
+  if (!fields.length) return true
+  discardOpen.value = true
+  // 弹窗开着时又按了一次后退，就和前一次共用同一个选择，否则地址栏和页面会对不上
+  if (!settle) decision = new Promise((resolve) => (settle = resolve))
+  return decision
+}
+
+// 没有确认就关掉弹窗，算作继续编辑
+watch(discardOpen, (open) => {
+  if (!open) answer(false)
+})
+
+onBeforeRouteLeave(() => canDiscard())
+// 切换后台页签只改 query，不会触发 leave
+onBeforeRouteUpdate((to, from) => {
+  if (to.query.section !== from.query.section) return canDiscard()
+  // 弹窗开着时又按前进回到了这里，刚才的后退已经作废。这里不能答 false，路由会再撤回一次，下次后退就不问了
+  answer(null)
+  discardOpen.value = false
+  return true
+})
 
 async function refreshList() {
   if (listLoading.value) return
@@ -63,13 +104,16 @@ async function refreshList() {
   }
 }
 
-function selectRoom(room) {
+async function selectRoom(room) {
+  const editing = !isNew.value && room.id === selectedKey.value && changedFields.value.length > 0
+  if (editing || !(await canDiscard())) return
   isNew.value = false
   error.value = ''
   hydrate(room)
 }
 
-function newRoom() {
+async function newRoom() {
+  if (!(await canDiscard())) return
   isNew.value = true
   error.value = ''
   hydrate({ ...createDefaultRoom('live', ''), stream: '', title: '', description: '' })
@@ -81,6 +125,7 @@ async function loadByKey() {
     error.value = '应用名和流名称只能使用字母、数字、点、下划线或连字符'
     return
   }
+  if (!(await canDiscard(changedFields.value.filter((key) => key !== 'app' && key !== 'stream')))) return
   loading.value = true
   error.value = ''
   try {
@@ -110,6 +155,9 @@ async function submit() {
     })
     hydrate(saved)
     isNew.value = false
+    // 保存期间点了离开：已经没有可丢的内容，直接放行
+    answer(true)
+    discardOpen.value = false
     toast.success('直播间资料已保存')
     await refreshList()
   } catch (reason) {
@@ -121,6 +169,8 @@ async function submit() {
 
 onMounted(async () => {
   await refreshList()
+  // 列表读完之前已经点了新建，就留在新建
+  if (isNew.value) return
   if (rooms.value.length) selectRoom(rooms.value[0])
   else newRoom()
 })
@@ -129,7 +179,7 @@ onMounted(async () => {
 <template>
   <div class="flex flex-wrap items-start gap-6">
     <!-- 房间列表 -->
-    <UiCard stitch as="aside" class="flex-[1_1_280px] px-4 pt-5 pb-4" aria-label="直播间列表">
+    <UiCard stitch as="aside" class="min-w-0 flex-[1_1_280px] px-4 pt-5 pb-4" aria-label="直播间列表">
       <header class="flex items-center justify-between gap-2 px-2">
         <h2 class="sticker-text text-xl">
           已配置房间 <small class="text-sm text-muted">{{ rooms.length }}</small>
@@ -138,13 +188,13 @@ onMounted(async () => {
           <UiButton icon size="sm" variant="plain" aria-label="刷新列表" :disabled="listLoading" @click="refreshList">
             <RefreshCw :class="['size-4', listLoading && 'animate-spin']" aria-hidden="true" />
           </UiButton>
-          <UiButton icon size="sm" variant="soft" aria-label="新建房间" @click="newRoom">
+          <UiButton icon size="sm" variant="soft" aria-label="新建房间" :disabled="busy" @click="newRoom">
             <Plus class="size-4" aria-hidden="true" />
           </UiButton>
         </div>
       </header>
       <p v-if="listError" class="mx-2 mt-3 rounded-2xl t-danger px-3 py-2 text-xs" role="alert">{{ listError }}</p>
-      <ul v-if="rooms.length" class="mt-3 grid max-h-[520px] gap-1.5 overflow-y-auto">
+      <ul v-if="rooms.length" class="mt-3 grid max-h-[520px] grid-cols-1 gap-1.5 overflow-y-auto">
         <li v-for="room in rooms" :key="room.id">
           <button
             type="button"
@@ -153,6 +203,7 @@ onMounted(async () => {
               !isNew && room.id === selectedKey && 'bg-pink-100 hover:bg-pink-100',
             ]"
             :aria-current="!isNew && room.id === selectedKey ? 'true' : undefined"
+            :disabled="busy"
             @click="selectRoom(room)"
           >
             <UiAvatar :name="room.host.name" :color="room.host.color" :size="36" />
@@ -167,12 +218,12 @@ onMounted(async () => {
     </UiCard>
 
     <!-- 编辑区 -->
-    <UiCard stitch tape="lilac" as="section" class="flex-[999_1_480px] px-6 pt-7 pb-6" aria-label="直播间资料">
+    <UiCard stitch tape="lilac" as="section" class="min-w-0 flex-[999_1_480px] px-6 pt-7 pb-6" aria-label="直播间资料">
       <div class="flex flex-wrap items-center gap-4">
         <UiAvatar :name="draft.hostName || '主'" :color="draft.color" :size="56" ears />
-        <div class="min-w-0">
-          <h2 class="sticker-text text-[22px]">{{ isNew ? '新建直播间' : draft.title || '直播间资料' }}</h2>
-          <p class="font-mono text-xs text-muted">{{ selectedKey }}</p>
+        <div class="min-w-0 flex-1">
+          <h2 class="sticker-text text-[22px] break-words">{{ isNew ? '新建直播间' : draft.title || '直播间资料' }}</h2>
+          <p class="font-mono text-xs break-all text-muted">{{ selectedKey }}</p>
         </div>
       </div>
 
@@ -186,7 +237,7 @@ onMounted(async () => {
               autocomplete="off"
               spellcheck="false"
               required
-              :readonly="!isNew"
+              :readonly="!isNew || busy"
             />
           </UiField>
           <UiField v-slot="{ id }" label="流名称">
@@ -198,7 +249,7 @@ onMounted(async () => {
               spellcheck="false"
               placeholder="例如 xiaoming"
               required
-              :readonly="!isNew"
+              :readonly="!isNew || busy"
             />
           </UiField>
           <UiButton v-if="isNew" variant="ghost" :loading="loading" class="max-sm:col-span-full" @click="loadByKey">
@@ -216,6 +267,7 @@ onMounted(async () => {
             class="field-input"
             maxlength="80"
             required
+            :readonly="busy"
             placeholder="例如：今晚继续推《双人成行》"
           />
         </UiField>
@@ -226,6 +278,7 @@ onMounted(async () => {
             class="field-input"
             maxlength="240"
             rows="3"
+            :readonly="busy"
             placeholder="写一点直播安排或房间约定…"
           />
         </UiField>
@@ -236,6 +289,7 @@ onMounted(async () => {
             class="field-input"
             maxlength="32"
             required
+            :readonly="busy"
             placeholder="例如：小明"
           />
         </UiField>
@@ -255,6 +309,7 @@ onMounted(async () => {
               :aria-label="option.label"
               :aria-pressed="draft.color === option.id"
               :title="option.label"
+              :disabled="busy"
               @click="draft.color = option.id"
             >
               <Check v-if="draft.color === option.id" class="size-4" aria-hidden="true" />
@@ -269,6 +324,7 @@ onMounted(async () => {
             variant="plain"
             class="mr-auto"
             :to="keyValid ? watchLocation(draft.app, draft.stream) : null"
+            :target="keyValid ? '_blank' : undefined"
             :disabled="!keyValid"
           >
             预览观看页<ArrowUpRight class="size-4" aria-hidden="true" />
@@ -277,5 +333,15 @@ onMounted(async () => {
         </footer>
       </form>
     </UiCard>
+
+    <UiConfirm
+      v-model:open="discardOpen"
+      title="放弃没保存的修改？"
+      description="这个直播间的资料改过但还没保存，放弃后无法找回。"
+      confirm-text="放弃修改"
+      cancel-text="继续编辑"
+      danger
+      @confirm="answer(true)"
+    />
   </div>
 </template>

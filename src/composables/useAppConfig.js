@@ -10,7 +10,15 @@ const config = reactive({
   transcode: { enabled: false, tiers: [] },
 })
 
-export async function loadAppConfig() {
+let pending = null
+
+/** 读取站点配置，失败时沿用默认值；重复调用等的是同一次请求 */
+export function loadAppConfig() {
+  pending ??= readConfig()
+  return pending
+}
+
+async function readConfig() {
   try {
     const value = await fetchAppConfig()
     config.siteName = value.siteName || config.siteName
@@ -20,7 +28,6 @@ export async function loadAppConfig() {
   } catch (error) {
     console.warn('读取站点配置失败', error)
   }
-  document.title = config.siteName
 }
 
 export function useAppConfig() {

@@ -31,7 +31,7 @@ const onLoginPage = computed(() => route.path === '/login')
     <div
       :class="[
         'mx-auto flex min-h-[70px] items-center gap-x-5 px-4 py-2 max-md:min-h-[60px] max-md:gap-x-2 sm:px-7',
-        wide ? 'max-w-[1400px]' : 'max-w-[1200px]',
+        wide ? 'max-w-[1920px]' : 'max-w-[1200px]',
       ]"
     >
       <slot name="start">
@@ -51,9 +51,16 @@ const onLoginPage = computed(() => route.path === '/login')
         </nav>
       </slot>
 
-      <div class="ml-auto flex items-center gap-2.5">
+      <!-- 用户名很长时收窄账号按钮，不把顶栏撑出屏幕 -->
+      <div :class="['ml-auto flex items-center gap-2.5', account && user && 'min-w-0 [&>button]:min-w-0']">
         <slot name="actions">
-          <UiButton v-if="user && !onPublishPage" to="/publish" variant="candy" class="max-sm:hidden">
+          <!-- 管理员的导航多一项，窄屏放不下这个按钮；导航里的“我的直播间”去的是同一页 -->
+          <UiButton
+            v-if="user && !onPublishPage"
+            to="/publish"
+            variant="candy"
+            :class="isAdmin ? 'max-lg:hidden' : 'max-sm:hidden'"
+          >
             <Video class="size-4" aria-hidden="true" />我要开播
           </UiButton>
           <UiButton

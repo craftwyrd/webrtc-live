@@ -11,12 +11,12 @@ const { roomMeta, roomVisibility } = room
 <template>
   <UiCard class="px-6 py-5">
     <div class="flex flex-wrap items-center gap-2">
-      <h1 class="sticker-text min-w-0 text-[28px] leading-tight">{{ roomMeta.title }}</h1>
+      <h1 class="sticker-text min-w-0 wrap-anywhere text-[28px] leading-tight">{{ roomMeta.title }}</h1>
       <UiBadge v-if="roomVisibility === 'private'" tone="lilac">
         <LockKeyhole class="size-3" aria-hidden="true" />私密房间 · 已受邀
       </UiBadge>
     </div>
-    <p class="mt-2 text-sm leading-7 text-muted">
+    <p class="mt-2 text-sm leading-7 wrap-anywhere text-muted">
       {{ roomMeta.description }} <span class="kao" aria-hidden="true">(๑•̀ㅂ•́)و✧</span>
     </p>
   </UiCard>

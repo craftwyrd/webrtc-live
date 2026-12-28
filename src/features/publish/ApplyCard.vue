@@ -16,7 +16,20 @@ const reason = ref('')
 const reapplying = ref(false)
 const error = ref('')
 
+const STATUS_HINTS = {
+  pending: '申请已经提交，正在等待管理员审核，批准后这里会自动更新。',
+  rejected: '这次申请没有通过，可以补充说明后重新申请。',
+  suspended: '直播间被管理员暂停了，可以重新提交申请。',
+  expired: '授权已经到期，可以重新提交申请。',
+}
+
 const latest = grants.latest
+/** 不显示申请人自己写的申请说明，否则看起来像是管理员给的理由 */
+const hint = computed(() => {
+  if (!latest.value) return '管理员批准后就能开播啦。浏览器直接推流，也支持 OBS。'
+  const { effectiveStatus, note } = latest.value
+  return `${STATUS_HINTS[effectiveStatus] || ''}${note ? `管理员留言：${note}` : ''}`
+})
 const canApply = computed(
   () => grants.loaded.value && !grants.hasOpenRequest.value && (!grants.grants.value.length || reapplying.value),
 )
@@ -50,13 +63,7 @@ async function submit() {
           {{ GRANT_LABELS[latest.effectiveStatus] }}
         </UiBadge>
       </div>
-      <p class="mt-2 text-sm leading-relaxed text-muted">
-        <template v-if="!latest">管理员批准后就能开播啦。浏览器直接推流，也支持 OBS。</template>
-        <template v-else-if="latest.effectiveStatus === 'pending'"
-          >申请已经提交，正在等待管理员审核，批准后这里会自动更新。</template
-        >
-        <template v-else>{{ latest.note || latest.reason || '可以重新提交申请。' }}</template>
-      </p>
+      <p class="mt-2 text-sm leading-relaxed text-muted">{{ hint }}</p>
       <p v-if="grants.error.value" class="mt-3 rounded-2xl t-danger px-4 py-2.5 text-sm" role="alert">
         {{ grants.error.value }}
       </p>

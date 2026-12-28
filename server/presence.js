@@ -2,7 +2,7 @@
 
 const { randomUUID } = require('node:crypto');
 const { WebSocket, WebSocketServer } = require('ws');
-const { isRoomColor, roomKey, validateRoomSegment } = require('./lib/rooms');
+const { DEFAULT_HOST_NAME, isRoomColor, roomKey, validateRoomSegment } = require('./lib/rooms');
 
 const CHAT_TEXT_MAX_LENGTH = 50;
 const CHAT_HISTORY_LIMIT = 100;
@@ -16,12 +16,13 @@ const MAX_IMAGE_DIMENSION = 8192;
 /**
  * 观看页的在线名单与聊天：/ws/presence?app=&stream=&connectionId=&role=viewer|observer&userId=&name=&color=
  * observer 只接收消息（例如桌面弹幕客户端），不计入在线名单，也不能发言。
+ * 房主本人（按登录会话判断）的聊天和名单条目带 host: true。
  */
-function attachPresence(server, auth, monitor = null) {
+function attachPresence(server, { auth, monitor = null, roomStore }) {
   const rooms = new Map();
   const webSocketServer = new WebSocketServer({ server, path: '/ws/presence', maxPayload: 4096 });
 
-  /** 观看权限变化后，断开已经没有权限的连接 */
+  /** 观看权限变化后，断开已经没有权限的连接；房主退出登录后，名单里的标识也要去掉 */
   async function enforcePresence(id) {
     const checks = [];
     for (const [roomId, room] of rooms) {
@@ -29,9 +30,10 @@ function attachPresence(server, auth, monitor = null) {
       const [appName, stream] = roomId.split('/');
       for (const connection of room.connections.values()) {
         checks.push(
-          auth
-            .watchContext(connection.request, appName, stream)
-            .catch(() => connection.socket.close(1008, 'room access revoked')),
+          auth.watchContext(connection.request, appName, stream).then(
+            (access) => updateHost(room, connection, access.isOwner),
+            () => connection.socket.close(1008, 'room access revoked'),
+          ),
         );
       }
     }
@@ -51,7 +53,8 @@ function attachPresence(server, auth, monitor = null) {
     try {
       identity = parsePresenceIdentity(request.url);
       const [appName, stream] = identity.roomId.split('/');
-      await auth.watchContext(request, appName, stream);
+      const access = await auth.watchContext(request, appName, stream);
+      identity.host = access.isOwner;
     } catch {
       socket.close(1008, 'invalid presence identity');
       return;
@@ -62,8 +65,10 @@ function attachPresence(server, auth, monitor = null) {
     rooms.set(identity.roomId, room);
     // 同一观众开多个标签页时只提示一次进出
     const alreadyPresent = identity.role === 'viewer' && hasViewer(room, identity.userId);
+    if (identity.role === 'viewer') identity.name = availableName(room, identity);
     room.connections.get(identity.connectionId)?.socket.close(4000, 'connection replaced');
     room.connections.set(identity.connectionId, { ...identity, socket, request });
+    if (identity.role === 'viewer') syncTabs(room, identity, identity.name, identity.color);
 
     send(socket, { type: 'chat_history', roomId: identity.roomId, messages: room.messages });
     if (identity.role === 'viewer' && !alreadyPresent) {
@@ -73,14 +78,14 @@ function attachPresence(server, auth, monitor = null) {
     socket.on('message', async (raw) => {
       try {
         const [appName, stream] = identity.roomId.split('/');
-        try {
-          await auth.watchContext(request, appName, stream);
-        } catch {
+        const access = await auth.watchContext(request, appName, stream).catch(() => null);
+        if (!access) {
           socket.close(1008, 'room access revoked');
           return;
         }
         const sender = room.connections.get(identity.connectionId);
         if (sender?.socket !== socket || sender.role === 'observer') return;
+        updateHost(room, sender, access.isOwner);
 
         const message = JSON.parse(raw.toString());
         if (message.type === 'playback_stats') {
@@ -117,6 +122,12 @@ function attachPresence(server, auth, monitor = null) {
     broadcastPresence(identity.roomId, room);
   });
 
+  function updateHost(room, connection, isOwner) {
+    if (connection.host === isOwner) return;
+    connection.host = isOwner;
+    broadcastPresence(connection.roomId, room);
+  }
+
   function updateProfile(room, sender, message) {
     const requestId = String(message.requestId || '').slice(0, 128);
     const reply = (ok, error) =>
@@ -134,21 +145,41 @@ function attachPresence(server, auth, monitor = null) {
       reply(false, '用户名格式无效');
       return;
     }
-    const nameInUse =
-      name !== sender.name &&
-      Array.from(room.connections.values()).some(
-        (connection) => connection.role === 'viewer' && connection.userId !== sender.userId && connection.name === name,
-      );
-    if (nameInUse) {
-      reply(false, '该用户名已被其他用户使用');
+    const conflict = name === sender.name ? '' : nameConflict(room, sender, name);
+    if (conflict) {
+      reply(false, conflict);
       return;
     }
-    for (const connection of room.connections.values()) {
-      if (connection.role === 'viewer' && connection.userId === sender.userId)
-        Object.assign(connection, { name, color });
-    }
+    syncTabs(room, sender, name, color);
     reply(true);
     broadcastPresence(sender.roomId, room);
+  }
+
+  /** 昵称不能用的原因，可用时返回空字符串 */
+  function nameConflict(room, viewer, name) {
+    const wanted = nameKey(name);
+    // 主播显示名可以比昵称长，按能用的那一截比较。主播改了名字后，“主播”这个称呼照样不给观众用
+    const hostName = normalizeName(roomStore.hostName(...viewer.roomId.split('/')));
+    if ([hostName, DEFAULT_HOST_NAME].some((reserved) => nameKey(reserved) === wanted))
+      return viewer.host ? '' : '这个名字是主播专用的，请换一个';
+    const taken = Array.from(room.connections.values()).some(
+      (connection) =>
+        connection.role === 'viewer' &&
+        nameKey(connection.name) === wanted &&
+        // 自己的其他标签页不算重名；观众 ID 对所有人可见，借用房主的 ID 不能当成房主
+        (connection.userId !== viewer.userId || (connection.host && !viewer.host)),
+    );
+    return taken ? '该用户名已被其他用户使用' : '';
+  }
+
+  /** 进房时昵称被占用就在末尾加数字，总长仍不超过上限 */
+  function availableName(room, viewer) {
+    let name = viewer.name;
+    for (let number = 2; nameConflict(room, viewer, name); number += 1) {
+      const suffix = String(number);
+      name = truncate(viewer.name, VIEWER_NAME_MAX_LENGTH - suffix.length) + suffix;
+    }
+    return name;
   }
 
   function broadcastPresence(roomId, room) {
@@ -156,12 +187,16 @@ function attachPresence(server, auth, monitor = null) {
     for (const connection of room.connections.values()) {
       if (connection.role === 'observer') continue;
       const user = users.get(connection.userId) || { id: connection.userId, connections: 0 };
-      Object.assign(user, {
-        name: connection.name,
-        avatar: Array.from(connection.name)[0],
-        color: connection.color,
-        connections: user.connections + 1,
-      });
+      user.connections += 1;
+      // 房主的资料以登录过的连接为准，借用同一个观众 ID 的连接不能覆盖
+      if (connection.host || !user.host) {
+        Object.assign(user, {
+          name: connection.name,
+          avatar: Array.from(connection.name)[0],
+          color: connection.color,
+          ...(connection.host ? { host: true } : {}),
+        });
+      }
       users.set(connection.userId, user);
     }
     broadcast(room, JSON.stringify({ type: 'presence', roomId, users: Array.from(users.values()) }));
@@ -179,6 +214,14 @@ function hasViewer(room, userId) {
   return Array.from(room.connections.values()).some(
     (connection) => connection.role === 'viewer' && connection.userId === userId,
   );
+}
+
+/** 同一观众的标签页共用昵称和颜色；是否为房主不同的连接互不影响，避免借用观众 ID 改掉房主的名字 */
+function syncTabs(room, viewer, name, color) {
+  for (const connection of room.connections.values()) {
+    if (connection.role === 'viewer' && connection.userId === viewer.userId && connection.host === viewer.host)
+      Object.assign(connection, { name, color });
+  }
 }
 
 function send(socket, payload) {
@@ -205,6 +248,24 @@ function normalizeName(value) {
     .slice(0, VIEWER_NAME_MAX_LENGTH);
 }
 
+/** 比较昵称时不区分大小写和全半角，并忽略空格和看不见的字符（包括“空白昵称”用的那些），避免用相似写法冒充 */
+function nameKey(name) {
+  return name
+    .normalize('NFKC')
+    .replace(/[\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
+    .toLowerCase();
+}
+
+/** 按完整字符截断，不把表情符号切成两半 */
+function truncate(text, limit) {
+  let result = '';
+  for (const char of text) {
+    if (result.length + char.length > limit) break;
+    result += char;
+  }
+  return result;
+}
+
 function normalizeChatText(value) {
   return String(value || '')
     .trim()
@@ -221,6 +282,7 @@ function createChatMessage(message, sender) {
     authorId: sender.userId,
     name: sender.name,
     color: sender.color,
+    ...(sender.host ? { host: true } : {}),
     sentAt: new Date().toISOString(),
   };
   if (message.type === 'chat') {

@@ -25,7 +25,7 @@ const aspectRatio = computed(() => {
     <div :class="['flex max-w-[78%] min-w-0 flex-col', mine ? 'items-end' : 'items-start']">
       <p class="mx-1 mb-0.5 flex items-center gap-1.5 text-[11px] text-muted">
         <span class="font-bold">{{ message.name }}</span>
-        <span v-if="message.host" class="rounded-full t-pink px-1.5 text-[10px] font-bold">主播</span>
+        <span v-if="message.host" class="flex-none rounded-full t-pink px-1.5 text-[10px] font-bold">主播</span>
         <time>{{ message.time }}</time>
       </p>
       <div

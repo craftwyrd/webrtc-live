@@ -1,7 +1,8 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { useAppConfig } from '@/composables/useAppConfig'
+import { useBackClose } from '@/composables/useBackClose'
 import { useNatMap } from '@/composables/useNatMap'
 import { useToast } from '@/composables/useToast'
 import { isValidEip } from '@/lib/eip'
@@ -13,6 +14,7 @@ import { useWatchContext } from './context'
 
 const open = defineModel('open', { type: Boolean, default: false })
 const emit = defineEmits(['save'])
+useBackClose(open, () => (open.value = false))
 
 const { player, playback } = useWatchContext()
 const config = useAppConfig()
@@ -22,6 +24,7 @@ const { toast } = useToast()
 const draft = reactive({ rawUrl: '', protocol: 'https:', host: '', app: '', stream: '', eip: '', codec: 'h264' })
 /** current：默认线路 · ipv6：IPv6 备用 · custom：自定义 eip */
 const preset = ref('current')
+const form = ref(null)
 const error = ref('')
 const saving = ref(false)
 
@@ -120,10 +123,18 @@ async function save() {
     if (!isValidEip(eip)) throw new Error('eip 需要是有效的 IP 或域名:端口')
     const rawUrl = buildSourceUrl(draft)
     if (!rawUrl) throw new Error('域名、IP 或端口格式无效')
-    emit('save', { rawUrl, protocol: draft.protocol, host: draft.host.trim(), app, stream, eip, codec: draft.codec })
     open.value = false
+    emit('save', { rawUrl, protocol: draft.protocol, host: draft.host.trim(), app, stream, eip, codec: draft.codec })
   } catch (reason) {
     error.value = reason?.message || String(reason)
+    if (open.value) {
+      // 提示写在表单最下面，手机上要滚动才看得到
+      await nextTick()
+      form.value?.querySelector('[role=alert]')?.scrollIntoView({ block: 'nearest' })
+    } else {
+      // 保存期间弹窗已经被关掉，写在里面就看不到了
+      toast.error(error.value)
+    }
   } finally {
     saving.value = false
   }
@@ -137,7 +148,7 @@ async function save() {
     description="保存后会用新地址重新连接，聊天和昵称都不受影响"
     size="lg"
   >
-    <form id="source-form" class="grid gap-4" novalidate @submit.prevent="save">
+    <form id="source-form" ref="form" class="grid gap-4" novalidate @submit.prevent="save">
       <UiField v-slot="{ id }" label="WHEP 拉流地址" hint="支持相对地址或完整地址，修改后会自动拆分到下面的字段">
         <textarea
           :id="id"

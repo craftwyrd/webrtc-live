@@ -13,6 +13,8 @@ import RecordingSettingsCard from './RecordingSettingsCard.vue'
 import ReplayDialog from './ReplayDialog.vue'
 
 const PAGE_SIZE = 30
+// 接口单次最多返回 100 条
+const MAX_PAGE_SIZE = 100
 // 有直播进行中时定时刷新，时长和录像大小跟着更新
 const LIVE_REFRESH_INTERVAL = 15000
 
@@ -40,37 +42,59 @@ const deleteOpen = ref(false)
 const deleting = ref(false)
 const now = ref(Date.now())
 let timer = null
+/** 每次重新读取都加一，返回时对不上就是过期的结果 */
+let version = 0
 
 const hasLive = computed(() => broadcasts.value.some((item) => item.live))
 
-watch(room, () => refresh())
+watch(room, () => {
+  // 先清空，读取期间不会把上一个房间的记录或报错当成现在这个的
+  broadcasts.value = []
+  nextBefore.value = null
+  error.value = ''
+  refresh()
+})
 
+/** 重新读取已经显示出来的那些记录 */
 async function refresh() {
+  const current = ++version
+  const count = Math.max(PAGE_SIZE, broadcasts.value.length)
+  const items = []
+  let before = null
   loading.value = true
+  loadingMore.value = false
   try {
-    const result = await fetchBroadcasts({ room: room.value, limit: Math.max(PAGE_SIZE, broadcasts.value.length) })
-    broadcasts.value = result.broadcasts
-    nextBefore.value = result.nextBefore
+    do {
+      const limit = Math.min(MAX_PAGE_SIZE, count - items.length)
+      const result = await fetchBroadcasts({ room: room.value, before, limit })
+      if (current !== version) return
+      items.push(...result.broadcasts)
+      before = result.nextBefore
+    } while (before && items.length < count)
+    broadcasts.value = items
+    nextBefore.value = before
     now.value = Date.now()
     error.value = ''
   } catch (reason) {
-    error.value = reason.message
+    if (current === version) error.value = reason.message
   } finally {
-    loading.value = false
+    if (current === version) loading.value = false
   }
 }
 
 async function loadMore() {
-  if (!nextBefore.value || loadingMore.value) return
+  if (!nextBefore.value || loading.value || loadingMore.value) return
+  const current = version
   loadingMore.value = true
   try {
     const result = await fetchBroadcasts({ room: room.value, before: nextBefore.value, limit: PAGE_SIZE })
+    if (current !== version) return
     broadcasts.value = [...broadcasts.value, ...result.broadcasts]
     nextBefore.value = result.nextBefore
   } catch (reason) {
-    toast.error(reason.message)
+    if (current === version) toast.error(reason.message)
   } finally {
-    loadingMore.value = false
+    if (current === version) loadingMore.value = false
   }
 }
 
@@ -126,7 +150,7 @@ function onRooms(list) {
 onMounted(() => {
   refresh()
   timer = window.setInterval(() => {
-    if (hasLive.value && !document.hidden) refresh()
+    if (hasLive.value && !document.hidden && !loading.value && !loadingMore.value) refresh()
   }, LIVE_REFRESH_INTERVAL)
 })
 
@@ -150,7 +174,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
               {{ option.title ? `${option.title}（${option.id}）` : option.id }}
             </option>
           </select>
-          <UiButton size="sm" variant="ghost" :disabled="loading" @click="refresh">
+          <UiButton size="sm" variant="ghost" :disabled="loading || loadingMore" @click="refresh">
             <RefreshCw :class="['size-4', loading && 'animate-spin']" aria-hidden="true" />刷新
           </UiButton>
         </div>
@@ -164,7 +188,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
         kao="(˘ω˘)zzZ"
       />
 
-      <ul v-else class="mt-4 grid gap-2.5">
+      <ul v-else class="mt-4 grid grid-cols-1 gap-2.5">
         <li
           v-for="item in broadcasts"
           :key="item.id"
@@ -173,16 +197,16 @@ onBeforeUnmount(() => window.clearInterval(timer))
           <div class="min-w-0 flex-[1_1_240px]">
             <div class="flex flex-wrap items-center gap-2">
               <span v-if="item.live" class="live-pill">LIVE</span>
-              <strong class="font-mono text-sm">{{ item.roomId }}</strong>
+              <strong class="font-mono text-sm break-all">{{ item.roomId }}</strong>
               <UiBadge :tone="RECORDING_TONES[item.recording]">{{ RECORDING_LABELS[item.recording] }}</UiBadge>
             </div>
             <p class="mt-1 text-xs text-muted">{{ timeRange(item) }}</p>
-            <p v-if="item.recordError" class="mt-1 text-xs text-danger">{{ item.recordError }}</p>
+            <p v-if="item.recordError" class="mt-1 text-xs break-words text-danger">{{ item.recordError }}</p>
           </div>
-          <dl class="flex gap-5 text-sm">
+          <dl class="flex flex-wrap gap-x-5 gap-y-2 text-sm">
             <div>
               <dt class="text-[11px] text-faint">主播</dt>
-              <dd class="font-bold">{{ item.user?.username || '未知' }}</dd>
+              <dd class="font-bold break-all">{{ item.user?.username || '未知' }}</dd>
             </div>
             <div>
               <dt class="text-[11px] text-faint">时长</dt>
@@ -213,7 +237,9 @@ onBeforeUnmount(() => window.clearInterval(timer))
       </ul>
 
       <div v-if="nextBefore" class="mt-4 flex justify-center">
-        <UiButton size="sm" variant="ghost" :loading="loadingMore" @click="loadMore">加载更早的记录</UiButton>
+        <UiButton size="sm" variant="ghost" :loading="loadingMore" :disabled="loading" @click="loadMore">
+          加载更早的记录
+        </UiButton>
       </div>
     </UiCard>
 

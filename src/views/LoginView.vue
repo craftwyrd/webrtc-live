@@ -35,6 +35,18 @@ const isLogin = computed(() => mode.value === 'login')
 const passwordChanged = computed(() => route.query.passwordChanged === '1')
 const cleanupPending = computed(() => route.query.cleanupPending === '1')
 
+/** 退回上一页，等它打开或打不开才算完；router.back() 自己不等 */
+function goBack() {
+  return new Promise((resolve) => {
+    const stops = [router.afterEach(finish), router.onError(finish)]
+    function finish() {
+      stops.forEach((stop) => stop())
+      resolve()
+    }
+    router.back()
+  })
+}
+
 async function submit() {
   if (busy.value) return
   error.value = ''
@@ -44,12 +56,17 @@ async function submit() {
     if (error.value) return
   }
   busy.value = true
+  const { path, query } = route
+  const target = typeof query.next === 'string' && SAFE_NEXT.test(query.next) ? query.next : '/publish'
   try {
     await signIn(mode.value, username.value, password.value)
+    // 等结果时已经返回别的页面了，就留在那里
+    if (route.path !== path) return
     password.value = ''
     burstFrom(submitButton.value?.$el, { count: 16 })
-    const next = route.query.next
-    await router.replace(typeof next === 'string' && SAFE_NEXT.test(next) ? next : '/publish')
+    // 就是从那个页面过来的，退回去即可；再换成它会多出一条相同的记录，之后要按两次返回才能离开
+    if (window.history.state?.back === target) await goBack()
+    else await router.replace(target)
   } catch (reason) {
     error.value = reason.message
   } finally {

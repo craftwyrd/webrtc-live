@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { applyForPublish, fetchPublishRequests } from '@/api/publish'
 import { loadAuth } from '@/composables/useAuth'
+import { backCloseSettled } from '@/composables/useBackClose'
 
 const REFRESH_INTERVAL = 10000
 
@@ -10,8 +11,10 @@ const REFRESH_INTERVAL = 10000
  *
  * grant: { id, app, stream, roomId, status, effectiveStatus, mode, expiresAt, reason, note, revision }
  * effectiveStatus: pending · approved · rejected · suspended · expired
+ * @param {object} options
+ * @param {() => void} options.beforeLogin 登录已失效、跳去登录页之前调用
  */
-export function usePublishGrants() {
+export function usePublishGrants({ beforeLogin }) {
   const router = useRouter()
   const grants = ref([])
   const loaded = ref(false)
@@ -38,7 +41,10 @@ export function usePublishGrants() {
     try {
       const auth = await loadAuth(true)
       if (!auth.user) {
+        beforeLogin()
         grants.value = []
+        // 正在看的弹幕大图会跟着关掉，先等它退掉自己的历史记录
+        await backCloseSettled()
         await router.replace({ path: '/login', query: { next: '/publish' } })
         return
       }

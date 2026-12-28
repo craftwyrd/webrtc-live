@@ -1,6 +1,10 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
-import { Activity, ChevronRight, Trash2, UserRoundPen } from '@lucide/vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { Activity, ChevronRight, LogIn, Share2, Trash2, UserRoundPen } from '@lucide/vue'
+import { useAuth } from '@/composables/useAuth'
+import { useToast } from '@/composables/useToast'
+import { copyText } from '@/lib/clipboard'
+import { watchUrl } from '@/lib/rooms'
 import UiSheet from '@/components/ui/UiSheet.vue'
 import StatusDot from '@/components/media/StatusDot.vue'
 import ConnectionDiagnosis from './ConnectionDiagnosis.vue'
@@ -17,9 +21,11 @@ const props = defineProps({
   side: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['profile', 'clear', 'customize'])
+const emit = defineEmits(['login', 'profile', 'clear', 'customize'])
 
 const { room, playback } = useWatchContext()
+const { auth, user } = useAuth()
+const { toast } = useToast()
 const { headline, tone } = useConnectionStatus()
 const { changeQuality, changeLine } = props.controls
 
@@ -59,10 +65,38 @@ function choose(group, value) {
   group.change(value)
 }
 
-/** 先收起面板，再打开对应的弹窗 */
+/** 先收起面板，再打开对应的弹窗或页面 */
 function leave(event) {
   open.value = false
   emit(event)
+}
+
+/** 手机自带的分享；返回 false 表示不支持或调用失败，自己取消的不算失败 */
+async function systemShare(data) {
+  if (!navigator.share) return false
+  try {
+    await navigator.share(data)
+    return true
+  } catch (reason) {
+    return reason.name === 'AbortError'
+  }
+}
+
+/** 优先用系统分享，不行就复制链接 */
+async function share() {
+  const url = watchUrl(playback.app.value, playback.stream.value)
+  const shared = await systemShare({ title: room.roomMeta.title, url })
+  // 收起面板会退历史记录，等系统的分享界面关掉再收
+  open.value = false
+  if (shared) return
+  // 面板开着时会抢走焦点，旧浏览器的复制方式就会失败
+  await nextTick()
+  try {
+    await copyText(url)
+    toast.success('观看链接已复制')
+  } catch (reason) {
+    toast.error(reason.message)
+  }
 }
 </script>
 
@@ -99,6 +133,15 @@ function leave(event) {
       </div>
 
       <div class="overflow-hidden rounded-[20px] border-2 border-line">
+        <button type="button" class="setting-row" @click="share">
+          <Share2 class="size-5 flex-none text-pink-400" aria-hidden="true" />
+          <span class="font-medium">分享直播间</span>
+        </button>
+        <button v-if="auth.loaded && !user" type="button" class="setting-row" @click="leave('login')">
+          <LogIn class="size-5 flex-none text-pink-400" aria-hidden="true" />
+          <span class="font-medium">登录</span>
+          <ChevronRight class="ml-auto size-4 flex-none text-faint" aria-hidden="true" />
+        </button>
         <button type="button" class="setting-row" @click="leave('profile')">
           <UserRoundPen class="size-5 flex-none text-pink-400" aria-hidden="true" />
           <span class="flex-none font-medium">昵称与装扮</span>

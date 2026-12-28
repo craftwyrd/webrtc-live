@@ -9,6 +9,7 @@ import { useDanmu } from './useDanmu'
 import { LIVE_EDGE_SECONDS, useTimeshift } from './useTimeshift'
 
 const VOLUME_STORAGE_KEY = 'craftwyrd-live.player-volume'
+const DANMU_STORAGE_KEY = 'craftwyrd-live.player-danmu'
 
 /**
  * 播放器的控制逻辑，桌面播放器与手机直播间共用
@@ -28,7 +29,7 @@ export function usePlayerControls({ video, replayVideo, showDanmu = () => true }
   const muted = ref(false)
   /** 因浏览器不允许有声自动播放而静音，不是用户自己关的声音 */
   const autoMuted = ref(false)
-  const danmuEnabled = ref(true)
+  const danmuEnabled = ref(readStoredDanmu())
   const hearts = ref([])
   /** 拖动进度条时的临时位置，松手后才真正跳转 */
   const scrubbing = ref(null)
@@ -38,7 +39,7 @@ export function usePlayerControls({ video, replayVideo, showDanmu = () => true }
     items: danmuItems,
     remove: removeDanmu,
     clear: clearDanmu,
-  } = useDanmu(room.messages, () => danmuEnabled.value && isLive.value && showDanmu())
+  } = useDanmu(room, () => danmuEnabled.value && isLive.value && showDanmu(), video)
 
   // 时移回看暂时只开放给管理员
   const timeshift = useTimeshift({
@@ -99,11 +100,12 @@ export function usePlayerControls({ video, replayVideo, showDanmu = () => true }
     if (video.value) video.value.volume = value
     if (replayVideo.value) replayVideo.value.volume = value
     if (value > 0 && muted.value) setMuted(false)
-    try {
-      window.localStorage.setItem(VOLUME_STORAGE_KEY, String(value))
-    } catch {
-      // 忽略存储失败
-    }
+    store(VOLUME_STORAGE_KEY, value)
+  })
+  watch(danmuEnabled, (enabled) => {
+    // 关掉时一起清空，重新打开后不会把旧弹幕再飞一遍
+    if (!enabled) clearDanmu()
+    store(DANMU_STORAGE_KEY, enabled ? 'on' : 'off')
   })
 
   onMounted(() => {
@@ -225,6 +227,22 @@ export function usePlayerControls({ video, replayVideo, showDanmu = () => true }
     sendHeart,
     changeLine,
     changeQuality,
+  }
+}
+
+function store(key, value) {
+  try {
+    window.localStorage.setItem(key, String(value))
+  } catch {
+    // 忽略存储失败
+  }
+}
+
+function readStoredDanmu() {
+  try {
+    return window.localStorage.getItem(DANMU_STORAGE_KEY) !== 'off'
+  } catch {
+    return true
   }
 }
 

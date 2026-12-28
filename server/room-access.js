@@ -61,8 +61,9 @@ function installRoomAccess(
     const id = roomId(segment(appName), segment(stream));
     const current = await session(request);
     const state = await store.read();
+    const signedIn = sessionUser(state, current?.entry.hash);
     // 桌面弹幕助手没有登录 Cookie，用房主签发的令牌代表房主
-    const user = sessionUser(state, current?.entry.hash) || overlayUser(state, request, id);
+    const user = signedIn || overlayUser(state, request, id);
     assertViewer(state, user, id);
     const revision = policy(state, id).revision;
     return {
@@ -71,6 +72,8 @@ function installRoomAccess(
       accessVersion: revision || 'public',
       voiceRoomName: revision ? `${id}:access:${revision}` : id,
       userId: user?.id || null,
+      // 只认登录会话：令牌可能交给别人用，不能凭它带上主播标识
+      isOwner: Boolean(signedIn && owner(state, id) === signedIn.id),
       sessionHash: current && user?.id === current.user.id ? current.entry.hash : null,
     };
   }

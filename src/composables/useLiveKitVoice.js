@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref } from 'vue'
-import { DisconnectReason, Room, RoomEvent, Track } from 'livekit-client'
+import { DisconnectReason, Room, RoomEvent, Track, TrackEvent } from 'livekit-client'
 import { fetchVoiceToken } from '@/api/media'
 import { reconnectDelay } from '@/lib/reconnect'
 
@@ -13,9 +13,10 @@ const FINAL_REASONS = [
 ]
 
 /**
- * LiveKit 语音房：观众连麦、房间音量与单人音量、主播禁麦同步
+ * LiveKit 语音房：观众连麦、房间音量与单人音量、主播禁麦同步。
+ * onMicrophoneLost 在开着麦时设备断开、又没有别的麦克风可换时调用。
  */
-export function useLiveKitVoice() {
+export function useLiveKitVoice({ onMicrophoneLost = () => {} } = {}) {
   const state = ref('idle')
   const message = ref('语音房未连接')
   const error = ref('')
@@ -39,6 +40,8 @@ export function useLiveKitVoice() {
   let rejoinAttempts = 0
   /** 断线前麦克风开着，重进后恢复 */
   let resumeMicrophone = false
+  /** 麦克风被拔掉或停用；LiveKit 换不到别的设备时会接着静音 */
+  let microphoneLost = false
   let lastAudibleRoomVolume = 1
   const attachedTracks = new Map()
   let participantVolumes = {}
@@ -139,7 +142,20 @@ export function useLiveKitVoice() {
       }
     })
     currentRoom.on(RoomEvent.TrackUnsubscribed, (track) => detachTrack(track))
-    currentRoom.on(RoomEvent.TrackMuted, refreshParticipants)
+    currentRoom.on(RoomEvent.LocalTrackPublished, (publication) => {
+      publication.track?.on(TrackEvent.Ended, () => (microphoneLost = true))
+      // 已经自动换到别的麦克风，之后再静音就和拔掉设备无关了
+      publication.track?.on(TrackEvent.Restarted, () => (microphoneLost = false))
+    })
+    currentRoom.on(RoomEvent.TrackMuted, (_publication, participant) => {
+      if (participant === currentRoom.localParticipant && microphoneLost) {
+        microphoneLost = false
+        microphoneEnabled.value = false
+        message.value = '麦克风断开了'
+        onMicrophoneLost()
+      }
+      refreshParticipants()
+    })
     currentRoom.on(RoomEvent.TrackUnmuted, refreshParticipants)
     currentRoom.on(RoomEvent.ParticipantPermissionsChanged, (_previousPermissions, participant) => {
       if (participant === currentRoom.localParticipant) syncLocalMicrophonePermission()
@@ -198,6 +214,8 @@ export function useLiveKitVoice() {
       message.value = '主播已禁止你开麦'
       return false
     }
+    // 上次的错误已经提示过，不清掉的话这次成功了还会再弹
+    error.value = ''
     try {
       const next = !microphoneEnabled.value
       if (next) ensureMicrophoneCaptureAvailable()
@@ -217,7 +235,7 @@ export function useLiveKitVoice() {
       refreshParticipants()
       return next
     } catch (toggleError) {
-      error.value = toggleError.message || String(toggleError)
+      error.value = describeMicrophoneError(toggleError)
       message.value = error.value
       return microphoneEnabled.value
     }
@@ -349,6 +367,7 @@ export function useLiveKitVoice() {
     }
     room = null
     microphoneEnabled.value = false
+    microphoneLost = false
     microphoneBlocked.value = false
     activeSpeakerIds.value = []
     participants.value = []
@@ -397,10 +416,12 @@ function createMicrophoneGainProcessor(initialGain) {
   let gain
   let destination
   let context
+  let currentGain = initialGain
 
   const setGain = (value) => {
+    currentGain = clampVolume(value, 2)
     if (!gain || !context) return
-    gain.gain.setTargetAtTime(clampVolume(value, 2), context.currentTime, 0.015)
+    gain.gain.setTargetAtTime(currentGain, context.currentTime, 0.015)
   }
 
   const setup = async ({ track, audioContext }) => {
@@ -409,7 +430,7 @@ function createMicrophoneGainProcessor(initialGain) {
     gain = context.createGain()
     destination = context.createMediaStreamDestination()
     source.connect(gain).connect(destination)
-    setGain(initialGain)
+    setGain(currentGain)
     await context.resume().catch(() => {})
     processor.processedTrack = destination.stream.getAudioTracks()[0]
   }
@@ -419,8 +440,10 @@ function createMicrophoneGainProcessor(initialGain) {
     processedTrack: undefined,
     init: setup,
     async restart(options) {
+      // 换设备时 LiveKit 不一定再传 audioContext，沿用原来的
+      const audioContext = options.audioContext || context
       await processor.destroy()
-      await setup(options)
+      await setup({ ...options, audioContext })
     },
     async destroy() {
       source?.disconnect()
@@ -443,6 +466,11 @@ function clampVolume(value, maximum = 1) {
   const number = Number(value)
   if (!Number.isFinite(number)) return 1
   return Math.min(maximum, Math.max(0, number))
+}
+
+function describeMicrophoneError(error) {
+  if (error?.name === 'NotFoundError') return '没有找到麦克风，接好后再试一次'
+  return error?.message || String(error)
 }
 
 function ensureMicrophoneCaptureAvailable() {

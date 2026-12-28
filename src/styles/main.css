@@ -444,6 +444,12 @@
   .field-input[aria-invalid='true'] {
     border-color: var(--color-danger);
   }
+  /* iPhone 聚焦小于 16px 的输入框时会把整个页面放大；有的输入框用 text-xs 等工具类调小了字号，这里要盖过它们 */
+  @media (pointer: coarse) {
+    .field-input {
+      font-size: 16px !important;
+    }
+  }
 
   /* 选项卡片：选中时变粉并在右上角贴一颗爱心（配合 Reka RadioGroupItem 或 aria-pressed） */
   .option-card {

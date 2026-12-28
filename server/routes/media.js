@@ -19,8 +19,11 @@ function createSrsProxy(target, targetBasePath, apiToken = '') {
         // 只有 RTC 代理会带上管理凭证，且请求已经过 protectRtc 校验
         if (apiToken) proxyRequest.setHeader('Authorization', `Bearer ${apiToken}`);
       },
-      error(error, request) {
+      error(error, request, response) {
         logError(`Proxy error for ${request.method} ${request.path}:`, error.message);
+        // 自己处理错误时代理不会再回应，不回的话页面要干等到超时
+        if (response.headersSent) response.destroy();
+        else response.status(502).json({ error: '直播服务器暂时连不上，请稍后再试' });
       },
     },
   });
@@ -53,7 +56,8 @@ function registerMediaRoutes(app, { auth, config }) {
       immutable: true,
       maxAge: '7d',
       setHeaders(response) {
-        response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+        // 桌面弹幕助手的页面来源是 tauri.localhost，限制为同源时它显示不了聊天图片
+        response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
         response.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'");
       },
     }),

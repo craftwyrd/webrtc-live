@@ -75,7 +75,7 @@ async function kick() {
       /></UiButton>
     </UiEmpty>
 
-    <ul v-else class="mt-4 grid gap-2.5">
+    <ul v-else class="mt-4 grid grid-cols-1 gap-2.5">
       <li
         v-for="stream in moderation.streams.value"
         :key="stream.id"
@@ -84,7 +84,7 @@ async function kick() {
         <div class="min-w-0 flex-[1_1_220px]">
           <div class="flex flex-wrap items-center gap-2">
             <span class="live-pill">LIVE</span>
-            <strong class="font-mono text-sm">{{ stream.roomId }}</strong>
+            <strong class="font-mono text-sm break-all">{{ stream.roomId }}</strong>
             <UiBadge :tone="stream.visibility === 'private' ? 'lilac' : 'pink'">
               {{ stream.visibility === 'private' ? '私密' : '公开' }}
             </UiBadge>
@@ -92,10 +92,10 @@ async function kick() {
           </div>
           <p class="mt-1 text-xs text-muted">{{ grantSummary(stream) }}</p>
         </div>
-        <dl class="flex gap-5 text-sm">
+        <dl class="flex flex-wrap gap-x-5 gap-y-2 text-sm">
           <div>
             <dt class="text-[11px] text-faint">主播</dt>
-            <dd class="font-bold">{{ stream.grant?.username || '未授权来源' }}</dd>
+            <dd class="font-bold break-all">{{ stream.grant?.username || '未授权来源' }}</dd>
           </div>
           <div>
             <dt class="text-[11px] text-faint">观众</dt>

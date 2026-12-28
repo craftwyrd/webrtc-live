@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   Headphones,
   Heart,
@@ -15,9 +15,10 @@ import {
   VolumeX,
   X,
 } from '@lucide/vue'
+import { backCloseSettled, useBackClose } from '@/composables/useBackClose'
 import { useKeyboardInset } from '@/composables/useKeyboardInset'
 import { useMediaQuery } from '@/composables/useMediaQuery'
-import { useToast } from '@/composables/useToast'
+import { setToastContainer, useToast } from '@/composables/useToast'
 import { burst } from '@/lib/fx'
 import UiAvatar from '@/components/ui/UiAvatar.vue'
 import UiConfirm from '@/components/ui/UiConfirm.vue'
@@ -44,6 +45,8 @@ const PORTRAIT_RATIO = 0.8
 const immersive = defineModel('immersive', { type: Boolean, default: false })
 const emit = defineEmits(['profile', 'customize'])
 
+const route = useRoute()
+const router = useRouter()
 const { room, playback, voice } = useWatchContext()
 const { roomMeta, onlineUsers, roomVisibility } = room
 const { isLive, isConnecting, offline } = playback
@@ -81,6 +84,7 @@ const landscape = computed(() => deviceLandscape.value || rotated.value)
 const controls = usePlayerControls({ video, replayVideo, showDanmu: () => landscape.value })
 const {
   silent,
+  autoMuted,
   paused,
   volumeIcon,
   showTimeline,
@@ -114,6 +118,8 @@ watch(landscape, () => {
   clearDanmu()
   controlsVisible.value = true
 })
+// 提示条要跟着画面一起转过来
+watch(rotated, (active) => setToastContainer(active ? frame.value : null))
 watch([landscape, controlsVisible, typing, sheetOpen, isLive, paused], scheduleHide)
 watch(isLive, (live) => {
   if (!live) clearDanmu()
@@ -124,9 +130,14 @@ onMounted(() => {
   document.addEventListener('fullscreenchange', handleFullscreenChange)
 })
 
+// 面板（UiSheet）自己会处理返回键
+useBackClose(immersive, exitLandscape)
+useBackClose(confirmClear, () => (confirmClear.value = false))
+
 onBeforeUnmount(() => {
   window.clearTimeout(idleTimer)
   window.clearTimeout(tapTimer)
+  setToastContainer(null)
   document.documentElement.classList.remove('overflow-hidden')
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
 })
@@ -209,6 +220,12 @@ async function exitLandscape() {
 async function leaveFor(action) {
   await exitLandscape()
   action()
+}
+
+/** 登录后回到这个房间 */
+async function goLogin() {
+  await backCloseSettled()
+  router.push({ path: '/login', query: { next: route.fullPath } })
 }
 
 function clearChat() {
@@ -333,7 +350,7 @@ defineExpose({ reset })
       />
 
       <button
-        v-if="isLive && silent"
+        v-if="isLive && autoMuted"
         type="button"
         :class="[
           'absolute left-3 z-10 flex h-9 items-center gap-1.5 rounded-full bg-black/55 px-3.5 text-[13px] font-bold',
@@ -516,6 +533,7 @@ defineExpose({ reset })
       :controls="controls"
       :to="frame || 'body'"
       :side="landscape"
+      @login="leaveFor(goLogin)"
       @profile="leaveFor(() => emit('profile'))"
       @customize="leaveFor(() => emit('customize'))"
       @clear="leaveFor(() => (confirmClear = true))"

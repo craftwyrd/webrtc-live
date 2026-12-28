@@ -1,5 +1,5 @@
 import { computed, ref, watch } from 'vue'
-import { useAppConfig } from '@/composables/useAppConfig'
+import { loadAppConfig, useAppConfig } from '@/composables/useAppConfig'
 import { useNatMap } from '@/composables/useNatMap'
 import { isValidEip } from '@/lib/eip'
 import { formatBitrate } from '@/lib/publish'
@@ -190,6 +190,8 @@ export function usePlayback({ player, checkAccess, live, onAccessError }, initia
         return
       }
       if (line.value !== 'custom') eip.value = (await resolveEndpointForLine(line.value)).eip
+      // 站点配置可能比页面晚到，那时还没有画质档位，会错按原画拉流
+      if (quality.value !== SOURCE_QUALITY) await loadAppConfig()
       if (stale()) return
       if (!isValidEip(eip.value)) throw new Error('需要有效的 IP 或域名 eip 才能开始播放')
       if (!sourceUrl.value) throw new Error('拉流地址格式无效')

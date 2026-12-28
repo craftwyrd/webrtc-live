@@ -2,6 +2,7 @@
 
 const http = require('node:http');
 const path = require('node:path');
+const compression = require('compression');
 const express = require('express');
 const { readConfig } = require('./config');
 const { installAuth } = require('./auth');
@@ -67,6 +68,7 @@ function createApp(config = readConfig()) {
     liveKitStore: new NatMapStore(config.LIVEKIT_NATMAP_STATE_FILE),
   });
   const roomStore = new RoomStore(db);
+  app.locals.roomStore = roomStore;
   registerRoomRoutes(app, { auth, roomStore });
   registerVoiceRoutes(app, { auth, config, moderationStore: new VoiceModerationStore(db) });
   registerChatRoutes(app, { config });
@@ -74,19 +76,30 @@ function createApp(config = readConfig()) {
   registerMonitorRoutes(app, { auth, monitor });
   registerRecordingRoutes(app, { auth, roomStore });
 
-  // 前端单页应用
-  app.use(express.static(DIST_DIR, { dotfiles: 'deny', fallthrough: true, immutable: true, maxAge: '1h' }));
+  // 前端单页应用。接口、媒体代理和录像在前面已经处理完，压缩只作用于页面和静态资源
+  app.use(compression());
+  // 文件名带哈希，可以长期缓存。缺失时要返回 404，不能退回首页：发新版后，旧页面靠它判断需要刷新
+  app.use(
+    '/assets',
+    express.static(path.join(DIST_DIR, 'assets'), { dotfiles: 'deny', immutable: true, maxAge: '1y' }),
+    notFound,
+  );
+  // 首页每次都向服务器确认，否则发新版后还会引用已经删掉的文件
+  app.use(
+    express.static(DIST_DIR, {
+      dotfiles: 'deny',
+      setHeaders: (response) => response.setHeader('Cache-Control', 'no-cache'),
+    }),
+  );
   app.use((request, response, next) => {
     if (request.method !== 'GET' || !request.accepts('html')) {
       next();
       return;
     }
-    response.sendFile(path.join(DIST_DIR, 'index.html'));
+    response.sendFile(path.join(DIST_DIR, 'index.html'), { headers: { 'Cache-Control': 'no-cache' } });
   });
 
-  app.use((request, response) => {
-    response.status(404).json({ error: 'not found' });
-  });
+  app.use(notFound);
   app.use(errorHandler);
 
   return app;
@@ -102,9 +115,15 @@ function securityHeaders(request, response, next) {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'same-origin');
   response.on('finish', () => {
-    if (request.path !== '/healthz') log(`${request.method} ${request.path} ${response.statusCode}`);
+    // 代理会改写 request.url，要用原始地址；查询参数里有播放和推流凭证，不能记
+    const [route] = request.originalUrl.split('?');
+    if (route !== '/healthz') log(`${request.method} ${route} ${response.statusCode}`);
   });
   next();
+}
+
+function notFound(request, response) {
+  response.status(404).json({ error: 'not found' });
 }
 
 // Express 依据参数个数（4 个）识别错误处理中间件，next 不能省略
@@ -148,7 +167,7 @@ function createServer(config) {
     app.locals.db.close();
   });
 
-  const presence = attachPresence(server, app.locals.auth, app.locals.monitor);
+  const presence = attachPresence(server, app.locals);
   /** 停止接收新连接并断开 WebSocket；否则 close() 会一直等到被 Docker 强制结束 */
   server.shutdown = (done) => {
     server.close(done);

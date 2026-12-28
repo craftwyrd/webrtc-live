@@ -19,6 +19,8 @@ const props = defineProps({
 })
 
 const tag = computed(() => (props.to ? RouterLink : props.href ? 'a' : 'button'))
+// RouterLink 自己会生成 href，多传一个 undefined 会把它盖掉，链接就不能用新标签页打开，也选不中焦点
+const link = computed(() => (props.to ? { to: props.to } : props.href ? { href: props.href } : {}))
 const classes = computed(() => [
   'btn',
   `btn-${props.variant}`,
@@ -30,8 +32,7 @@ const classes = computed(() => [
 <template>
   <component
     :is="tag"
-    :to="to || undefined"
-    :href="href || undefined"
+    v-bind="link"
     :type="tag === 'button' ? type : undefined"
     :disabled="tag === 'button' ? disabled || loading : undefined"
     :aria-disabled="tag !== 'button' && disabled ? 'true' : undefined"

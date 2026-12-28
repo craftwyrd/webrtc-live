@@ -19,6 +19,7 @@ import {
   SquareArrowUpLeft,
   VolumeX,
 } from '@lucide/vue'
+import { useBackClose } from '@/composables/useBackClose'
 import { useToast } from '@/composables/useToast'
 import { CHAT_TEXT_MAX_LENGTH } from '@/composables/useWatchRoom'
 import UiMenu from '@/components/ui/UiMenu.vue'
@@ -30,6 +31,8 @@ import { usePlayerControls } from './usePlayerControls'
 const CONTROLS_IDLE_DELAY = 3000
 // 全屏时更快隐藏控制栏，减少对画面的遮挡
 const CONTROLS_IDLE_DELAY_FULLSCREEN = 1500
+/** 单击后等这么久再暂停，双击全屏时画面就不会先停一下 */
+const DOUBLE_CLICK_DELAY = 250
 
 const { room, playback } = useWatchContext()
 const { toast } = useToast()
@@ -39,6 +42,7 @@ const video = ref(null)
 const replayVideo = ref(null)
 const controls = ref(null)
 const heartButton = ref(null)
+const menuHost = ref(null)
 const danmuText = ref('')
 const fullscreen = ref(false)
 const webFullscreen = ref(false)
@@ -46,6 +50,11 @@ const controlsVisible = ref(true)
 const qualityMenuOpen = ref(false)
 const lineMenuOpen = ref(false)
 let idleTimer = null
+let clickTimer = null
+/** 最近一次单击已经切换了播放状态 */
+let clickApplied = false
+/** 焦点是鼠标点出来的，不是按 Tab 移过去的。点过的按钮会留着焦点，但不算在操作它 */
+let focusByPointer = false
 
 const { isLive, offline } = playback
 const {
@@ -77,8 +86,15 @@ const {
 } = usePlayerControls({ video, replayVideo })
 
 const menuOpen = computed(() => qualityMenuOpen.value || lineMenuOpen.value)
-// 原生全屏只渲染全屏元素内部，菜单弹层要挂到舞台里
-const menuTarget = computed(() => (fullscreen.value ? stage.value : 'body'))
+/**
+ * 原生全屏只渲染全屏元素内部，菜单弹层要挂到舞台里。
+ * 不能直接挂在舞台上：断线时控制栏和两个弹层一起移除，Vue 会找错插入位置而报错，控制栏就再也不出现
+ */
+const menuTarget = computed(() => (fullscreen.value ? menuHost.value : 'body'))
+
+// 平板也用这个播放器：按返回键先关菜单、退出网页全屏
+useBackClose(webFullscreen, () => setWebFullscreen(false))
+useBackClose(menuOpen, closeMenus)
 
 watch(replaying, showControls)
 watch(isLive, (live) => {
@@ -87,6 +103,8 @@ watch(isLive, (live) => {
     window.clearTimeout(idleTimer)
     controlsVisible.value = true
     clearDanmu()
+    // 控制栏连同菜单一起消失，不关的话恢复后菜单会自己打开
+    closeMenus()
   }
 })
 watch(menuOpen, (open) => {
@@ -96,14 +114,22 @@ watch(menuOpen, (open) => {
 onMounted(() => {
   document.addEventListener('fullscreenchange', syncFullscreen)
   document.addEventListener('keydown', handleKeydown)
+  document.addEventListener('pointerdown', markPointer, true)
 })
 
 onBeforeUnmount(() => {
   window.clearTimeout(idleTimer)
+  window.clearTimeout(clickTimer)
   document.removeEventListener('fullscreenchange', syncFullscreen)
   document.removeEventListener('keydown', handleKeydown)
+  document.removeEventListener('pointerdown', markPointer, true)
   setWebFullscreen(false)
 })
+
+function closeMenus() {
+  qualityMenuOpen.value = false
+  lineMenuOpen.value = false
+}
 
 /* ── 控制栏自动隐藏 ── */
 function showControls() {
@@ -153,13 +179,63 @@ function setWebFullscreen(active) {
   showControls()
 }
 
-function handleKeydown(event) {
-  if (event.key === 'Escape' && webFullscreen.value) setWebFullscreen(false)
-}
-
 async function exitAllFullscreen() {
   setWebFullscreen(false)
   if (document.fullscreenElement === stage.value) await document.exitFullscreen().catch(() => {})
+}
+
+/* ── 点击画面：单击播放 / 暂停，双击切换全屏 ── */
+function handleClick(event) {
+  window.clearTimeout(clickTimer)
+  // 第二下由 handleDoubleClick 处理
+  if (event.detail > 1) return
+  clickApplied = false
+  clickTimer = window.setTimeout(() => {
+    clickApplied = true
+    togglePlay()
+  }, DOUBLE_CLICK_DELAY)
+}
+
+function handleDoubleClick() {
+  // 两下隔得久，第一下已经生效，先还原
+  if (clickApplied) togglePlay()
+  toggleFullscreen()
+}
+
+/* ── 快捷键：空格播放 / 暂停，M 静音，F 全屏 ── */
+const shortcuts = {
+  ' ': togglePlay,
+  m: toggleMute,
+  f: () => (isLive.value ? toggleFullscreen() : exitAllFullscreen()),
+}
+
+function markPointer() {
+  focusByPointer = true
+}
+
+function handleKeydown(event) {
+  if (event.key === 'Tab') focusByPointer = false
+  // 开着菜单或弹窗时，按键归它们用
+  if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return
+  if (event.key === 'Escape') {
+    if (webFullscreen.value) setWebFullscreen(false)
+    return
+  }
+  const key = event.key?.toLowerCase()
+  const { target } = event
+  if (!shortcuts[key] || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+  if (target.closest('input, textarea, select')) return
+  // 用键盘选中了按钮或滑块，空格是在操作它
+  if (key === ' ' && target !== document.body && !focusByPointer) return
+  // 没有画面时 F 只用来退出全屏，空格照常滚动页面
+  if (!isLive.value && key !== 'f') return
+  event.preventDefault()
+  // 按住不放只算一次
+  if (event.repeat) return
+  // 一按键，浏览器就把鼠标点过的按钮当成键盘焦点，控制栏会一直不收起
+  if (focusByPointer) target.blur()
+  shortcuts[key]()
+  showControls()
 }
 
 /* ── 弹幕与比心 ── */
@@ -219,7 +295,8 @@ defineExpose({ exitAllFullscreen })
         autoplay
         @play="syncPaused"
         @pause="syncPaused"
-        @click="togglePlay"
+        @click="handleClick"
+        @dblclick="handleDoubleClick"
       />
       <!-- 时移回看：盖在直播画面上，直播连接保持不断 -->
       <video
@@ -229,7 +306,8 @@ defineExpose({ exitAllFullscreen })
         playsinline
         @play="syncPaused"
         @pause="syncPaused"
-        @click="togglePlay"
+        @click="handleClick"
+        @dblclick="handleDoubleClick"
       />
 
       <StageEffects
@@ -267,7 +345,8 @@ defineExpose({ exitAllFullscreen })
         type="button"
         class="absolute inset-0 grid place-items-center bg-black/30"
         aria-label="继续播放"
-        @click="togglePlay"
+        @click="handleClick"
+        @dblclick="handleDoubleClick"
       >
         <span class="grid size-20 place-items-center rounded-full bg-white/90 text-pink-500 shadow-float">
           <Play class="ml-1 size-9" fill="currentColor" aria-hidden="true" />
@@ -287,6 +366,16 @@ defineExpose({ exitAllFullscreen })
       >
         休息中
       </span>
+
+      <!-- 没有画面时控制栏不显示，全屏里要另外给出退出的办法 -->
+      <button
+        v-if="!isLive && (fullscreen || webFullscreen)"
+        type="button"
+        class="absolute top-3 right-3 z-10 flex h-9 items-center gap-1.5 rounded-full bg-black/55 px-3.5 text-[13px] font-bold text-white hover:bg-black/70"
+        @click="exitAllFullscreen"
+      >
+        <Minimize class="size-4" aria-hidden="true" />{{ fullscreen ? '退出全屏' : '退出网页全屏' }}
+      </button>
 
       <!-- 浏览器只允许静音自动播放时，提示打开声音 -->
       <button
@@ -326,11 +415,23 @@ defineExpose({ exitAllFullscreen })
             <Radio class="size-3.5" aria-hidden="true" />回到直播
           </button>
         </div>
-        <button type="button" class="player-button" :aria-label="paused ? '播放' : '暂停'" @click="togglePlay">
+        <button
+          type="button"
+          class="player-button"
+          :aria-label="paused ? '播放' : '暂停'"
+          :title="paused ? '播放（空格）' : '暂停（空格）'"
+          @click="togglePlay"
+        >
           <Play v-if="paused" class="size-5" fill="currentColor" aria-hidden="true" />
           <Pause v-else class="size-5" fill="currentColor" aria-hidden="true" />
         </button>
-        <button type="button" class="player-button" :aria-label="muted ? '取消静音' : '静音'" @click="toggleMute">
+        <button
+          type="button"
+          class="player-button"
+          :aria-label="muted ? '取消静音' : '静音'"
+          :title="muted ? '取消静音（M）' : '静音（M）'"
+          @click="toggleMute"
+        >
           <component :is="volumeIcon" class="size-5" aria-hidden="true" />
         </button>
         <div class="w-20 @max-[820px]:hidden">
@@ -348,7 +449,7 @@ defineExpose({ exitAllFullscreen })
             autocomplete="off"
             aria-label="发送弹幕"
             placeholder="发条弹幕吧～"
-            class="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+            class="min-w-0 flex-1 bg-transparent text-[13px] outline-none pointer-coarse:text-base"
           />
           <!-- 糖果按钮底部有 4px 投影，上移一半让整体视觉居中 -->
           <button type="submit" class="btn btn-candy btn-sm mb-1 !min-h-[30px]" :disabled="!danmuText.trim()">
@@ -432,13 +533,16 @@ defineExpose({ exitAllFullscreen })
           type="button"
           class="player-button"
           :aria-label="fullscreen ? '退出全屏' : '全屏'"
-          :title="fullscreen ? '退出全屏' : '全屏'"
+          :title="fullscreen ? '退出全屏（F）' : '全屏（F）'"
           @click="toggleFullscreen"
         >
           <Minimize v-if="fullscreen" class="size-[18px]" aria-hidden="true" />
           <Maximize v-else class="size-[18px]" aria-hidden="true" />
         </button>
       </div>
+
+      <!-- 全屏时菜单弹层的容器 -->
+      <div ref="menuHost" />
     </div>
   </div>
 </template>

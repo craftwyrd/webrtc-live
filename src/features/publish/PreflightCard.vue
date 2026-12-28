@@ -17,7 +17,9 @@ async function start() {
 
 <template>
   <section class="card stitch tape tape-lilac px-6 pt-[26px] pb-6">
-    <h2 class="sticker-text text-[22px]">{{ session.onAir.value ? '直播进行中 ♡' : '开播前检查' }}</h2>
+    <h2 class="sticker-text text-[22px]">
+      {{ session.onAir.value || session.liveElsewhere.value ? '直播进行中 ♡' : '开播前检查' }}
+    </h2>
     <ul class="mt-4 grid gap-3.5">
       <li v-for="check in session.checks.value" :key="check.id" class="flex items-start gap-3 text-sm">
         <span

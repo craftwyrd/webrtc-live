@@ -120,7 +120,7 @@ onMounted(load)
         录制哪些房间 <small class="font-normal text-muted">已开启 {{ enabledCount }} 个</small>
       </h3>
       <p v-if="!settings.rooms.length" class="mt-2 text-sm text-muted">还没有授权开播的房间。</p>
-      <ul v-else class="mt-2 grid max-h-[360px] gap-1.5 overflow-y-auto pr-1">
+      <ul v-else class="mt-2 grid max-h-[360px] grid-cols-1 gap-1.5 overflow-y-auto pr-1 break-words">
         <li v-for="room in settings.rooms" :key="room.id" class="rounded-2xl border-2 border-line px-3.5 py-2.5">
           <UiSwitch
             :model-value="room.enabled"

@@ -7,8 +7,20 @@ import { usePublishSession } from './usePublishSession'
 const session = usePublishSession()
 const { settings, publisher } = session
 
+function screenDetail() {
+  if (publisher.screenSupported) return '窗口、标签页或整个屏幕'
+  return window.isSecureContext ? '这个浏览器不支持，请用电脑开播' : '要用 https 开头的网址打开才能用'
+}
+
 const SOURCES = [
-  { value: 'screen', icon: MonitorUp, title: '共享屏幕', detail: '窗口、标签页或整个屏幕', tone: 't-pink' },
+  {
+    value: 'screen',
+    icon: MonitorUp,
+    title: '共享屏幕',
+    detail: screenDetail(),
+    disabled: !publisher.screenSupported,
+    tone: 't-pink',
+  },
   { value: 'camera', icon: Camera, title: '摄像头', detail: '出镜聊天、才艺直播', tone: 't-lilac' },
 ]
 
@@ -28,7 +40,13 @@ function select(value) {
       aria-label="直播内容来源"
       @update:model-value="select"
     >
-      <RadioGroupItem v-for="source in SOURCES" :key="source.value" :value="source.value" class="option-card text-left">
+      <RadioGroupItem
+        v-for="source in SOURCES"
+        :key="source.value"
+        :value="source.value"
+        :disabled="source.disabled"
+        class="option-card text-left"
+      >
         <span
           :class="[
             'mb-2.5 grid size-[46px] place-items-center rounded-full border-2 border-white shadow-[0_2px_6px_rgb(245_122_174/0.15)]',

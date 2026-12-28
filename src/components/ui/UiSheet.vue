@@ -9,9 +9,11 @@ import {
   DialogTitle,
 } from 'reka-ui'
 import { ChevronLeft, X } from '@lucide/vue'
+import { useBackClose } from '@/composables/useBackClose'
 
 /** 手机上从底部弹出的面板；横屏时改为从右侧滑出 */
 const open = defineModel('open', { type: Boolean, default: false })
+useBackClose(open, () => (open.value = false))
 
 defineProps({
   title: { type: String, required: true },

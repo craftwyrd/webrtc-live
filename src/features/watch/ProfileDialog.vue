@@ -1,6 +1,7 @@
 <script setup>
-import { reactive, ref, watch } from 'vue'
+import { nextTick, reactive, ref, watch } from 'vue'
 import { Check } from '@lucide/vue'
+import { useBackClose } from '@/composables/useBackClose'
 import { VIEWER_NAME_MAX_LENGTH, VIEWER_NAME_MIN_LENGTH } from '@/composables/useWatchRoom'
 import { useToast } from '@/composables/useToast'
 import { colorTheme, ROOM_COLORS } from '@/lib/rooms'
@@ -11,10 +12,12 @@ import UiField from '@/components/ui/UiField.vue'
 import { useWatchContext } from './context'
 
 const open = defineModel('open', { type: Boolean, default: false })
+useBackClose(open, () => (open.value = false))
 
 const { room } = useWatchContext()
 const { toast } = useToast()
 const draft = reactive({ name: '', color: 'pink' })
+const form = ref(null)
 const saving = ref(false)
 const error = ref('')
 
@@ -35,6 +38,14 @@ async function save() {
     toast.success('昵称已保存')
   } catch (reason) {
     error.value = reason?.message || String(reason)
+    if (open.value) {
+      // 横着拿手机时弹窗很矮，提示可能在滚动区域外面
+      await nextTick()
+      form.value?.querySelector('[role=alert]')?.scrollIntoView({ block: 'nearest' })
+    } else {
+      // 手机上保存期间按返回键会关掉弹窗，写在弹窗里就看不到了
+      toast.error(error.value)
+    }
   } finally {
     saving.value = false
   }
@@ -49,7 +60,7 @@ async function save() {
     size="sm"
     :persistent="saving"
   >
-    <form id="profile-form" class="grid gap-5" novalidate @submit.prevent="save">
+    <form id="profile-form" ref="form" class="grid gap-5" novalidate @submit.prevent="save">
       <div class="grid justify-items-center gap-2 pt-2">
         <UiAvatar :name="draft.name" :color="draft.color" :size="72" ears />
         <p class="font-display text-lg text-pink-ink">{{ draft.name || '…' }}</p>

@@ -1,13 +1,16 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronLeft, Heart, Users } from '@lucide/vue'
+import { ChevronLeft, Heart, LogIn, Share2, Users } from '@lucide/vue'
+import { useAuth } from '@/composables/useAuth'
+import { backCloseSettled } from '@/composables/useBackClose'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useLiveKitVoice } from '@/composables/useLiveKitVoice'
 import { useToast } from '@/composables/useToast'
 import { useWatchRoom } from '@/composables/useWatchRoom'
 import { useWhepPlayer } from '@/composables/useWhepPlayer'
-import { DEFAULT_APP, DEFAULT_STREAM } from '@/lib/rooms'
+import { copyText } from '@/lib/clipboard'
+import { DEFAULT_APP, DEFAULT_STREAM, watchUrl } from '@/lib/rooms'
 import { routeSegment } from '@/lib/whepUrl'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import UiAvatar from '@/components/ui/UiAvatar.vue'
@@ -31,10 +34,13 @@ const MOBILE_QUERY = '(max-width: 767px), (max-width: 1023px) and (max-height: 5
 const route = useRoute()
 const router = useRouter()
 const { toast } = useToast()
+const { auth, user } = useAuth()
 
 const room = useWatchRoom()
 const player = useWhepPlayer()
-const voice = useLiveKitVoice()
+const voice = useLiveKitVoice({
+  onMicrophoneLost: () => toast.error('麦克风断开了，接好后再点一次麦克风按钮'),
+})
 const playback = usePlayback(
   { player, checkAccess: room.checkAccess, live: room.live, onAccessError: refreshAccess },
   routeSegment(route.query.app, DEFAULT_APP),
@@ -155,6 +161,8 @@ async function refreshAccess() {
 async function saveSource(source) {
   const wasPlaying = player.active.value || playback.offline.value
   stopRoomActivity()
+  // 地址要换掉，先等弹窗和面板留下的历史记录退掉
+  await backCloseSettled()
   playback.applySource(source)
   await router.replace({ query: { ...route.query, app: source.app, stream: source.stream } })
   await loadCurrentRoom()
@@ -167,6 +175,15 @@ async function showAudience() {
   chatTab.value = 'people'
   await nextTick()
   chatPanel.value?.$el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+}
+
+async function share() {
+  try {
+    await copyText(watchUrl(app.value, stream.value))
+    toast.success('观看链接已复制')
+  } catch {
+    toast.error('没能复制，请直接复制地址栏里的链接')
+  }
 }
 </script>
 
@@ -196,7 +213,7 @@ async function showAudience() {
         <template v-if="canWatch">
           <button
             type="button"
-            class="flex min-h-[46px] items-center gap-2 rounded-full border-2 border-line bg-white py-0 pr-4 pl-2 text-sm hover:border-pink-300"
+            class="flex min-h-[46px] flex-none items-center gap-2 rounded-full border-2 border-line bg-white py-0 pr-4 pl-2 text-sm whitespace-nowrap hover:border-pink-300"
             :aria-label="`${onlineUsers.length} 人在看，查看观众列表`"
             @click="showAudience"
           >
@@ -208,6 +225,9 @@ async function showAudience() {
               ><strong>{{ onlineUsers.length }}</strong> 人在看</span
             >
           </button>
+          <UiButton variant="ghost" class="!px-4" aria-label="分享直播间" title="复制观看链接" @click="share">
+            <Share2 class="size-4" aria-hidden="true" /><span class="max-lg:hidden">分享</span>
+          </UiButton>
           <button
             type="button"
             class="flex min-h-[46px] max-w-[200px] items-center gap-2 rounded-full border-2 border-line bg-white py-0 pr-4 pl-1.5 text-sm font-medium hover:border-pink-300"
@@ -215,8 +235,17 @@ async function showAudience() {
             @click="profileOpen = true"
           >
             <UiAvatar :name="viewerProfile.name" :color="viewerProfile.color" ears />
-            <span class="truncate max-sm:hidden">{{ viewerProfile.name }}</span>
+            <!-- 没登录时多一个登录按钮，窄屏把位置让给标题 -->
+            <span :class="['truncate', user ? 'max-sm:hidden' : 'max-lg:hidden']">{{ viewerProfile.name }}</span>
           </button>
+          <UiButton
+            v-if="auth.loaded && !user"
+            variant="ghost"
+            class="!px-4"
+            :to="{ path: '/login', query: { next: route.fullPath } }"
+          >
+            <LogIn class="size-4" aria-hidden="true" />登录
+          </UiButton>
         </template>
       </template>
     </AppHeader>
@@ -228,19 +257,27 @@ async function showAudience() {
       :refreshing="accessRefreshing"
       @retry="refreshAccess"
     />
-    <div v-else class="mx-auto flex max-w-[1400px] flex-wrap items-start gap-6 px-4 pt-6 pb-10 sm:px-6">
-      <section class="min-w-0 flex-[999_1_640px] pt-3.5" aria-label="直播画面">
+    <!--
+      --frame 是画框最宽能到多少，按窗口高度算，画面和控制栏不用滚动就能看全：
+      画框上方有 110px（顶栏和留白），下方留 8px，画框自身的边占 28px
+    -->
+    <div
+      v-else
+      class="mx-auto grid max-w-[1920px] grid-cols-[minmax(0,var(--frame))] justify-center gap-6 px-4 pt-6 pb-10 [--frame:max(508px,calc((100dvh-146px)*16/9+28px))] sm:px-6 lg:grid-cols-[minmax(0,var(--frame))_clamp(340px,24vw,400px)] lg:grid-rows-[auto_1fr]"
+    >
+      <section class="min-w-0 pt-3.5" aria-label="直播画面">
         <PlayerStage ref="stage" />
-        <div class="mt-6 flex flex-wrap items-start gap-4">
-          <RoomInfoCard class="min-w-0 flex-[1_1_360px]" />
-          <ConnectionCard class="min-w-0 flex-[1_1_320px] lg:max-w-[400px]" @customize="sourceOpen = true" />
-        </div>
       </section>
+      <!-- 上下排列时聊天取画面下方剩余的高度，竖屏平板不用滚动就能看到输入框 -->
       <ChatPanel
         ref="chatPanel"
         v-model:tab="chatTab"
-        class="mt-3.5 h-[min(760px,calc(100dvh-110px))] min-h-[480px] min-w-[300px] flex-[1_1_340px] lg:max-w-[420px]"
+        class="h-[clamp(420px,calc(100dvh-154px-min(var(--frame),100vw-48px)*9/16),760px)] min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-3.5 lg:h-[clamp(480px,calc(100dvh-118px),960px)]"
       />
+      <div class="flex min-w-0 flex-wrap items-start gap-4 self-start">
+        <RoomInfoCard class="min-w-0 flex-[1_1_360px]" />
+        <ConnectionCard class="min-w-0 flex-[1_1_320px] xl:max-w-[400px]" @customize="sourceOpen = true" />
+      </div>
     </div>
   </template>
 

@@ -133,7 +133,8 @@ async function save() {
       <p v-if="error" class="rounded-2xl t-danger px-4 py-2.5 text-sm" role="alert">{{ error }}</p>
     </form>
     <template #footer>
-      <UiButton variant="plain" :to="watchLocation(target.app, target.stream)" class="mr-auto">
+      <!-- 新标签页打开：在当前页跳转会断开正在进行的直播 -->
+      <UiButton variant="plain" :to="watchLocation(target.app, target.stream)" target="_blank" class="mr-auto">
         预览直播间<ArrowUpRight class="size-4" aria-hidden="true" />
       </UiButton>
       <UiButton variant="ghost" :disabled="saving" @click="open = false">取消</UiButton>

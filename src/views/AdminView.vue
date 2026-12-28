@@ -71,7 +71,15 @@ onMounted(async () => {
       </div>
     </header>
 
-    <UiTabs v-model="section" :options="tabs" label="管理功能" wrap list-class="mt-6 mb-5 flex-wrap">
+    <!-- 切换前可能要先确认，确认框关闭后焦点会回到点过的页签上，所以不能一得到焦点就切换 -->
+    <UiTabs
+      v-model="section"
+      :options="tabs"
+      label="管理功能"
+      wrap
+      list-class="mt-6 mb-5 flex-wrap"
+      activation-mode="manual"
+    >
       <template #overview>
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(220px,1fr))] sm:gap-4">
           <button

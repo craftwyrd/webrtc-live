@@ -14,7 +14,7 @@ const { onlineUsers, viewerProfile, presenceConnected } = room
       <StatusDot :tone="presenceConnected ? 'connected' : 'connecting'" />
       {{ presenceConnected ? '实时同步中' : '正在连接房间…' }}
     </p>
-    <ul v-if="onlineUsers.length" class="grid gap-1.5 overflow-y-auto" aria-label="在线观众">
+    <ul v-if="onlineUsers.length" class="grid grid-cols-1 gap-1.5 overflow-y-auto" aria-label="在线观众">
       <li
         v-for="user in onlineUsers"
         :key="user.id"
@@ -25,6 +25,7 @@ const { onlineUsers, viewerProfile, presenceConnected } = room
       >
         <UiAvatar :name="user.name" :color="user.color" :ears="user.id === viewerProfile.id" />
         <span class="min-w-0 flex-1 truncate text-sm font-bold">{{ user.name }}</span>
+        <span v-if="user.host" class="rounded-full t-pink px-2 text-[11px] leading-5 font-bold">主播</span>
         <span v-if="user.id === viewerProfile.id" class="rounded-full t-pink px-2 text-[11px] leading-5 font-bold"
           >我</span
         >

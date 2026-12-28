@@ -152,7 +152,7 @@ onMounted(refresh)
             type="search"
             aria-label="搜索用户名或房间"
             placeholder="用户名或房间"
-            class="w-40 bg-transparent text-sm text-ink outline-none"
+            class="w-40 bg-transparent text-sm text-ink outline-none pointer-coarse:text-base"
           />
         </label>
         <UiButton icon size="sm" variant="ghost" aria-label="刷新账户" :disabled="loading" @click="refresh">
@@ -170,7 +170,7 @@ onMounted(refresh)
       :kao="loaded ? '(｡•́︿•̀｡)' : '(っ˘ω˘ς )'"
     />
 
-    <ul v-else class="mt-4 grid gap-2.5">
+    <ul v-else class="mt-4 grid grid-cols-1 gap-2.5">
       <li
         v-for="user in filteredUsers"
         :key="user.id"
@@ -182,7 +182,7 @@ onMounted(refresh)
         <UiAvatar :name="user.username" :color="user.role === 'admin' ? 'lavender' : 'pink'" :size="42" />
         <div class="min-w-0 flex-[1_1_180px]">
           <div class="flex flex-wrap items-center gap-1.5">
-            <strong class="truncate">{{ user.username }}</strong>
+            <strong class="break-all">{{ user.username }}</strong>
             <UiBadge v-if="user.role === 'admin'" tone="lilac">
               <ShieldCheck class="size-3" aria-hidden="true" />管理员
             </UiBadge>
@@ -197,9 +197,9 @@ onMounted(refresh)
             <li
               v-for="room in user.rooms"
               :key="room.roomId"
-              class="inline-flex items-center gap-1.5 rounded-full bg-pink-50 py-0.5 pr-1 pl-2.5"
+              class="inline-flex max-w-full items-center gap-1.5 rounded-full bg-pink-50 py-0.5 pr-1 pl-2.5"
             >
-              <code class="font-mono">{{ room.roomId }}</code>
+              <code class="font-mono break-all">{{ room.roomId }}</code>
               <UiBadge :tone="GRANT_TONES[room.effectiveStatus] || 'pink'">
                 {{ GRANT_LABELS[room.effectiveStatus] || room.status }}
                 <template v-if="room.mode"> · {{ room.mode === 'temporary' ? '临时' : '长期' }}</template>

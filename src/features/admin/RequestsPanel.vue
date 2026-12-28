@@ -72,16 +72,18 @@ function openReview(grant) {
       kao="٩(ˊᗜˋ*)و"
     />
 
-    <ul v-else class="mt-4 grid gap-2.5">
+    <ul v-else class="mt-4 grid grid-cols-1 gap-2.5">
       <li
         v-for="grant in visibleRequests"
         :key="grant.id"
         class="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[20px] border-2 border-line bg-white px-4 py-3"
       >
-        <div class="min-w-0 flex-[1_1_260px]">
+        <div class="min-w-0 flex-[1_1_260px] break-words">
           <div class="flex flex-wrap items-center gap-2">
-            <strong>{{ grant.username }}</strong>
-            <code class="rounded-full bg-pink-50 px-2 font-mono text-xs text-pink-ink">{{ grant.roomId }}</code>
+            <strong class="break-all">{{ grant.username }}</strong>
+            <code class="rounded-full bg-pink-50 px-2 font-mono text-xs break-all text-pink-ink">{{
+              grant.roomId
+            }}</code>
             <UiBadge :tone="GRANT_TONES[grant.effectiveStatus]">{{ GRANT_LABELS[grant.effectiveStatus] }}</UiBadge>
           </div>
           <p class="mt-1.5 text-sm leading-relaxed">{{ grant.reason || '未填写申请说明' }}</p>

@@ -147,6 +147,45 @@ test('serves the Vue application at the watch, admin, and publish routes', async
   }
 });
 
+test('caches hashed assets long term, revalidates the page and reports missing assets as 404', async () => {
+  const [asset] = /\/assets\/index-[^"']+\.js/.exec(await (await fetch(`${baseUrl}/`)).text());
+  const script = await fetch(`${baseUrl}${asset}`);
+  assert.equal(script.status, 200);
+  assert.equal(script.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  for (const route of ['/', '/index.html', '/watch', '/rtc/whep/', '/admin']) {
+    const page = await fetch(`${baseUrl}${route}`);
+    assert.equal(page.headers.get('cache-control'), 'no-cache', route);
+    // fetch 带 If-None-Match 时会自动加上 Cache-Control: no-cache，变成强制刷新，所以直接用 http
+    const request = http.get(`${baseUrl}${route}`, { headers: { 'If-None-Match': page.headers.get('etag') } });
+    const [unchanged] = await once(request, 'response');
+    unchanged.resume();
+    assert.equal(unchanged.statusCode, 304, route);
+  }
+  assert.equal((await fetch(`${baseUrl}/`, { method: 'HEAD' })).status, 200);
+
+  // 发新版后旧文件已经不在，返回首页会让浏览器把 HTML 当脚本解析
+  const missing = await fetch(`${baseUrl}/assets/WatchView-previous.js`);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await missing.json(), { error: 'not found' });
+});
+
+test('compresses the page and static assets only', async () => {
+  const [asset] = /\/assets\/index-[^"']+\.js/.exec(await (await fetch(`${baseUrl}/`)).text());
+  for (const route of [asset, '/watch']) {
+    const compressed = await fetch(`${baseUrl}${route}`, { headers: { 'Accept-Encoding': 'gzip' } });
+    const plain = await fetch(`${baseUrl}${route}`, { headers: { 'Accept-Encoding': 'identity' } });
+    assert.match(compressed.headers.get('vary'), /Accept-Encoding/i, route);
+    assert.equal(plain.headers.get('content-encoding'), null, route);
+    assert.equal(await compressed.text(), await plain.text(), route);
+  }
+  assert.equal(
+    (await fetch(`${baseUrl}${asset}`, { headers: { 'Accept-Encoding': 'gzip' } })).headers.get('content-encoding'),
+    'gzip',
+  );
+  const api = await fetch(`${baseUrl}/api/config`, { headers: { 'Accept-Encoding': 'gzip' } });
+  assert.doesNotMatch(api.headers.get('vary') || '', /Accept-Encoding/i);
+});
+
 test('returns only public runtime configuration', async () => {
   const response = await fetch(`${baseUrl}/api/config`);
   assert.equal(response.status, 200);
@@ -429,6 +468,22 @@ test('lets room owners issue revocable desktop overlay tokens that open their pr
     200,
   );
 
+  const guest = await connectRoomSocket(
+    new URLSearchParams({
+      app: 'live',
+      stream: 'overlay_owner',
+      userId: 'token-viewer',
+      connectionId: 'token-viewer-1',
+      name: '主播',
+      color: 'gold',
+    }),
+    null,
+    bearer,
+  );
+  const [listedGuest] = (await guest.next((message) => message.type === 'presence')).users;
+  assert.equal(listedGuest.name, '主播2', 'the token opens the room but does not make its holder the host');
+  assert.equal('host' in listedGuest, false);
+  await closeWebSocket(guest.socket);
   const observer = await connectObserver('live', 'overlay_owner', 'overlay-token-1', bearer);
   assert.equal((await observer.next((message) => message.type === 'chat_history')).roomId, 'live/overlay_owner');
   await closeWebSocket(observer.socket);
@@ -478,6 +533,11 @@ test('stores validated chat images and serves them with their detected type', as
   const image = await fetch(`${baseUrl}${uploaded.url}`);
   assert.equal(image.status, 200);
   assert.equal(image.headers.get('content-type'), 'image/png');
+  assert.equal(
+    image.headers.get('cross-origin-resource-policy'),
+    'cross-origin',
+    'the desktop overlay shows chat images from its own origin',
+  );
   assert.deepEqual(Buffer.from(await image.arrayBuffer()), testPng());
 
   const invalid = new FormData();
@@ -609,6 +669,92 @@ test('rejects a profile name already used by another online user', async () => {
   await Promise.all([closeWebSocket(alice.socket), closeWebSocket(bob.socket)]);
 });
 
+test('marks only the signed-in owner as host and keeps others from using the host name', async () => {
+  const owner = await account('register', 'badge_host');
+  const profile = { title: '主播标识测试', description: '', host: { name: '小雨', color: 'pink' } };
+  assert.equal((await api('/api/rooms/live/badge_host', admin, 'PUT', profile)).status, 200);
+  const users = async (client, id) => {
+    const presence = await client.next(
+      (message) => message.type === 'presence' && message.users.some((user) => user.id === id),
+    );
+    return Object.fromEntries(presence.users.map((user) => [user.id, user]));
+  };
+  const said = (client, text) =>
+    client.next((message) => message.type === 'chat_message' && message.message.text === text).then((m) => m.message);
+
+  // 没有登录的人用主播名进房：照常进入，但名字会加后缀
+  const fake = await connectPresence('live', 'badge_host', 'viewer-fake', 'tab-fake', '小雨');
+  await said(fake, '小雨2 加入了房间');
+  const host = await connectPresence('live', 'badge_host', 'viewer-owner', 'tab-owner', '小雨', owner);
+  const online = await users(fake, 'viewer-owner');
+  assert.equal(online['viewer-owner'].name, '小雨');
+  assert.equal(online['viewer-owner'].host, true);
+  assert.equal(online['viewer-fake'].name, '小雨2');
+  assert.equal('host' in online['viewer-fake'], false);
+
+  host.socket.send(JSON.stringify({ type: 'chat', text: '我是主播' }));
+  const fromHost = await said(fake, '我是主播');
+  assert.equal(fromHost.host, true);
+  assert.equal(fromHost.name, '小雨');
+  fake.socket.send(JSON.stringify({ type: 'chat', text: '我也是主播', host: true }));
+  const fromFake = await said(host, '我也是主播');
+  assert.equal('host' in fromFake, false);
+  assert.equal(fromFake.name, '小雨2');
+
+  // 换成看起来一样的写法也不行；主播改了名字，“主播”这个称呼也还是留着
+  for (const name of ['小雨', '小\u200b雨', '小雨\u3164', '小雨 \u200b', '小\u2800雨', '主播', '主 播']) {
+    fake.socket.send(JSON.stringify({ type: 'profile', requestId: name, name, color: 'mint' }));
+    const result = await fake.next((message) => message.type === 'profile_result' && message.requestId === name);
+    assert.equal(result.ok, false);
+    assert.equal(result.error, '这个名字是主播专用的，请换一个');
+  }
+
+  // 观众 ID 对房间里所有人可见，借用房主的 ID 既拿不到标识，也改不了房主的名字
+  const borrowed = await connectPresence('live', 'badge_host', 'viewer-owner', 'tab-borrowed', '捣乱的人');
+  borrowed.socket.send(JSON.stringify({ type: 'profile', requestId: 'rename', name: '假的', color: 'mint' }));
+  await borrowed.next((message) => message.type === 'profile_result' && message.ok);
+  borrowed.socket.send(JSON.stringify({ type: 'chat', text: '借用房主的 ID' }));
+  assert.equal('host' in (await said(host, '借用房主的 ID')), false);
+  host.socket.send(JSON.stringify({ type: 'chat', text: '名字没变' }));
+  assert.equal((await said(borrowed, '名字没变')).name, '小雨');
+  const visitor = await connectPresence('live', 'badge_host', 'viewer-visitor', 'tab-visitor', '路人');
+  assert.equal((await users(visitor, 'viewer-visitor'))['viewer-owner'].name, '小雨');
+
+  // 退出登录后不再是房主
+  assert.equal((await api('/api/auth/logout', owner, 'POST')).status, 200);
+  host.socket.send(JSON.stringify({ type: 'chat', text: '已经退出登录' }));
+  assert.equal('host' in (await said(fake, '已经退出登录')), false);
+  await visitor.next(
+    (message) => message.type === 'presence' && message.users.some((user) => user.id === 'viewer-owner' && !user.host),
+  );
+  await Promise.all([fake, host, borrowed, visitor].map(({ socket }) => closeWebSocket(socket)));
+});
+
+test('numbers duplicate names on entry without treating tabs of one viewer as duplicates', async () => {
+  const longName = '一二三四五六七八九十一二三四五六七八';
+  const nameOf = async (client, id) => {
+    const presence = await client.next(
+      (message) => message.type === 'presence' && message.users.some((user) => user.id === id),
+    );
+    return presence.users.find((user) => user.id === id).name;
+  };
+  const clients = [];
+  const join = async (userId, tab, name) => {
+    const client = await connectPresence('live', 'numbered-names', userId, tab, name);
+    clients.push(client);
+    return nameOf(client, userId);
+  };
+  assert.equal(await join('viewer-a', 'tab-a', '糖糖'), '糖糖');
+  assert.equal(await join('viewer-b', 'tab-b', '糖糖'), '糖糖2');
+  assert.equal(await join('viewer-c', 'tab-c', '糖糖'), '糖糖3');
+  assert.equal(await join('viewer-a', 'tab-a-2', '糖糖'), '糖糖', 'another tab of the same viewer keeps the name');
+  assert.equal(await join('viewer-b', 'tab-b-2', '糖糖2'), '糖糖2', 'reconnecting with the assigned name keeps it');
+  assert.equal(await join('viewer-d', 'tab-d', longName), longName);
+  assert.equal(await join('viewer-e', 'tab-e', longName), `${longName.slice(0, 17)}2`);
+  assert.equal(await join('viewer-f', 'tab-f', '主播'), '主播2', 'the default host name is reserved as well');
+  await Promise.all(clients.map(({ socket }) => closeWebSocket(socket)));
+});
+
 test('broadcasts chat while keeping unique-user join messages out of history', async () => {
   const alice = await connectPresence('live', 'chat', 'viewer-alice', 'tab-alice', '小樱花');
   const aliceJoined = await alice.next((message) => message.type === 'chat_message');
@@ -735,6 +881,33 @@ test('keeps WHEP anonymous while authenticating the unchanged SDP request to SRS
     authorization: 'Bearer test-srs-api-secret',
     body: offer,
   });
+});
+
+test('answers at once with a readable reason when SRS is unreachable', async (t) => {
+  const stopped = http.createServer();
+  await listen(stopped);
+  const SRS_API_ORIGIN = `http://127.0.0.1:${stopped.address().port}`;
+  await close(stopped);
+  const { createServer } = require('../server/app');
+  const server = createServer({ ...readConfig(), DATABASE_FILE: path.join(testRoot, 'srs-down.db'), SRS_API_ORIGIN });
+  await listen(server);
+  t.after(() => close(server));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/rtc/v1/whep/?app=live&stream=livestream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/sdp' },
+    body: 'v=0\r\n',
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: '直播服务器暂时连不上，请稍后再试' });
+});
+
+test('logs proxied requests under their public path and without credentials', async (t) => {
+  const lines = [];
+  t.mock.method(console, 'log', (...args) => lines.push(args.slice(1).join(' ')));
+  await (await whep('live', 'livestream')).text();
+  await (await fetch(`${baseUrl}/players/js/x.js?token=secret`)).text();
+  assert.deepEqual(lines, ['POST /rtc/v1/whep/ 201', 'GET /players/js/x.js 201']);
 });
 
 test('keeps the upstream service token out of static proxies and public configuration', async () => {
@@ -973,6 +1146,68 @@ test('protects sessions and admin mutations against forgery and cross-site reque
   assert.equal((await api('/api/publish/requests', user)).status, 401);
   const stored = readDatabase(path.join(testRoot, 'app.db')).raw;
   assert.ok(!stored.includes(user.cookie.split('=')[1]));
+});
+
+test('renews a web session in use so its broadcast outlives seven days, and still ends idle or signed-out ones', async (t) => {
+  const fixture = await obsFixture(t);
+  // 主服务的定时检查也会读 liveStreams，并断开它不认识的推流
+  t.mock.method(appServer.listeners('request')[0].locals.auth, 'enforceExpiry', async () => {});
+  t.after(() => {
+    liveStreams = [];
+  });
+  const { user } = await fixture.approve('renew_host');
+  const day = 86400000;
+  const start = Date.now();
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+  const me = async (session) => {
+    const response = await fixture.send('/api/auth/me', session);
+    return { cookie: response.headers.get('set-cookie'), ...(await response.json()) };
+  };
+
+  assert.equal((await me(user)).cookie, null, 'a recent login is not rewritten on every request');
+  const { token } = await (
+    await fixture.send('/api/publish/credentials', user, 'POST', { app: 'live', stream: 'renew_host' })
+  ).json();
+  assert.equal((await fixture.publishHook(token, 'renew_host', 'renew-client')).status, 200);
+  liveStreams = [
+    { id: 'renew-stream', app: 'live', name: 'renew_host', publish: { active: true, cid: 'renew-client' } },
+  ];
+
+  now = start + 6 * day;
+  // 写不进数据库时（例如磁盘满了）照常认这次登录，下次再续
+  const database = new Database(fixture.stateFile);
+  database.exec("CREATE TRIGGER disk_full BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  const unsaved = await me(user);
+  assert.equal(unsaved.user.username, 'renew_host');
+  assert.equal(unsaved.cookie, null);
+  database.exec('DROP TRIGGER disk_full');
+  database.close();
+
+  const renewed = await me(user);
+  assert.equal(renewed.cookie.split(';')[0], user.cookie, 'renewal keeps the session the broadcast belongs to');
+  assert.match(renewed.cookie, /Max-Age=604800;/);
+  assert.equal(renewed.csrf, user.csrf);
+  assert.equal((await me(user)).cookie, null);
+  now = start + 8 * day;
+  await fixture.enforce();
+  assert.equal(liveStreams.length, 1, 'a renewed session keeps its broadcast');
+
+  // 退出登录和续期同时发生时，会话不能被续回来
+  const leaving = await fixture.account('login', 'renew_host');
+  now += 2 * day;
+  await Promise.all([fixture.send('/api/auth/logout', leaving, 'POST'), me(leaving)]);
+  assert.equal((await me(leaving)).user, null);
+
+  // 上次续期是第 6 天，闲置满 7 天后失效，直播也随之断开
+  const removed = once(fakeSrs, 'publisher-removed', { signal: AbortSignal.timeout(8000) });
+  now = start + 13 * day;
+  const expired = await me(user);
+  assert.equal(expired.user, null);
+  assert.equal(expired.cookie, null);
+  await fixture.enforce();
+  await removed;
+  assert.equal(liveStreams.length, 0);
 });
 
 test('accepts 8–128 character registration passwords and rejects invalid lengths', async () => {

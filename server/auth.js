@@ -11,6 +11,8 @@ const { logError } = require('./lib/log');
 const { audienceOf, parseVariant } = require('./lib/variants');
 
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+/** 使用中的登录自动续期，离上次续期满一天才重写一次 */
+const SESSION_RENEW_MS = 24 * 60 * 60 * 1000;
 const OBS_CREDENTIAL_MS = 30 * 24 * 60 * 60 * 1000;
 const LIVE_STATUS_TIMEOUT = 1500;
 const COOKIE = 'live_session';
@@ -78,7 +80,19 @@ function installAuth(app, config, db) {
     const state = await store.read();
     const entry = state.sessions.find((item) => item.hash === digest(token) && item.expiresAt > Date.now());
     const user = entry && state.users.find((item) => item.id === entry.userId);
-    return user && !user.disabled ? { entry, user } : null;
+    return user && !user.disabled ? { token, entry, user } : null;
+  }
+
+  /** 登录到期会断开用它推流的浏览器直播，所以只要还在使用就往后延；会话标识不变，不影响已有连接 */
+  async function renewSession(response, { token, entry }) {
+    if (entry.expiresAt - Date.now() > SESSION_MS - SESSION_RENEW_MS) return;
+    const renewed = await store.change((state) => {
+      const current = state.sessions.find((item) => item.hash === entry.hash);
+      if (current) current.expiresAt = Date.now() + SESSION_MS;
+      return Boolean(current);
+    });
+    // 排队期间可能已经退出登录，会话没了就不能再发 Cookie
+    if (renewed) response.cookie(COOKIE, token, cookieOptions);
   }
 
   function sameOrigin(request) {
@@ -183,6 +197,10 @@ function installAuth(app, config, db) {
     '/api/auth/me',
     wrap(async (request, response) => {
       const current = await session(request);
+      if (current) {
+        // 磁盘满了等情况下写不进去时照常认这次登录，否则管理员进不了后台，没法删录像腾空间
+        await renewSession(response, current).catch((error) => logError('Session renewal:', error.message));
+      }
       response.json(current ? { user: publicUser(current.user), csrf: current.entry.csrf } : { user: null, csrf: '' });
     }),
   );

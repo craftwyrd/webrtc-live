@@ -9,6 +9,7 @@ import { isValidEip } from '@/lib/eip'
 import { reconnectDelay } from '@/lib/reconnect'
 import { buildWhipUrl, DEFAULT_PRESET, QUALITY_PRESETS, SEGMENT_PATTERN } from '@/lib/publish'
 import { usePublishGrants } from './usePublishGrants'
+import { useRoomLive } from './useRoomLive'
 
 const SESSION = Symbol('publish-session')
 /** WebRTC 短暂中断常常能自己恢复，先等一会儿再重新推流 */
@@ -34,12 +35,31 @@ function createPublishSession() {
   const natmap = useNatMap()
   const { toast } = useToast()
   const { user, isAdmin } = useAuth()
-  const grants = usePublishGrants()
-  const publisher = useWhipPublisher()
+  const grants = usePublishGrants({
+    // 登录失效后服务器几秒内就会断流，先停下来并说明原因，再去登录页
+    beforeLogin() {
+      if (!onAir.value) return
+      stop()
+      toast.error('登录已失效，直播已中断，请重新登录')
+    },
+  })
+  const publisher = useWhipPublisher({
+    onDeviceLost(device) {
+      if (locked.value) {
+        const effect = device === '麦克风' ? '听不到你说话' : '看不到画面'
+        // 主播多半在看别的窗口，多留一会儿
+        toast.error(`${device}断开了，观众${effect}。接好后要重新开播`, { duration: 10000 })
+      } else {
+        // 只是预览就直接关掉，不然接好后开播用的还是断开的那个
+        publisher.releasePreview()
+        toast.error(`${device}断开了，接好后再预览或开播`)
+      }
+    },
+  })
 
   const initialPreset = QUALITY_PRESETS.find((preset) => preset.id === DEFAULT_PRESET)
   const settings = reactive({
-    source: 'screen',
+    source: publisher.screenSupported ? 'screen' : 'camera',
     app: 'live',
     stream: user.value?.username || '',
     width: initialPreset.width,
@@ -62,11 +82,13 @@ function createPublishSession() {
   const reconnecting = ref(false)
   let retryTimer = null
   let retryAttempts = 0
+  /** 第几次开播；停播后又重新开播时，上一次的结果不能影响这一次 */
+  let startId = 0
   let disposed = false
 
   const live = computed(() => publisher.state.value === 'connected')
-  /** 正在直播，或中断后正在自动恢复 */
-  const onAir = computed(() => publisher.active.value || reconnecting.value)
+  /** 正在直播，或中断后正在自动恢复；播起来之后只有停播才算结束，断开的一瞬间不能当成停播 */
+  const onAir = computed(() => publisher.active.value || (Boolean(liveSince.value) && publisher.state.value !== 'idle'))
   const locked = computed(() => starting.value || onAir.value)
   const validTarget = computed(() => [settings.app, settings.stream].every((value) => SEGMENT_PATTERN.test(value)))
   const sourceUrl = computed(() =>
@@ -90,6 +112,11 @@ function createPublishSession() {
     return grants.approved.value.find((grant) => grant.app === settings.app && grant.stream === settings.stream) || null
   })
   const permitted = computed(() => Boolean(currentGrant.value))
+  /** 正在用 OBS 或其他设备直播 */
+  const liveElsewhere = useRoomLive(
+    computed(() => currentGrant.value?.roomId || ''),
+    onAir,
+  )
 
   const checks = computed(() => {
     const grantCheck = (() => {
@@ -131,7 +158,11 @@ function createPublishSession() {
       { id: 'capture', title: settings.source === 'screen' ? '选择共享画面' : '打开摄像头', ...captureCheck },
     ]
   })
-  const blockedReason = computed(() => checks.value.find((check) => !check.ok && !check.optional)?.detail || '')
+  const blockedReason = computed(() => {
+    // 一个直播间同时只能有一路画面
+    if (liveElsewhere.value) return '正在用 OBS 或其他设备直播，先在那边停播，才能在这里开始'
+    return checks.value.find((check) => !check.ok && !check.optional)?.detail || ''
+  })
   const canStart = computed(() => !locked.value && !blockedReason.value)
 
   /* ── 授权变化 ── */
@@ -157,8 +188,15 @@ function createPublishSession() {
       // 主播停止了共享或结束直播
       endReconnect()
       liveSince.value = null
+      // 协商到一半断开时，浏览器可能不再返回结果，等不到 start() 自己结束
+      startId += 1
+      starting.value = false
     } else if (!liveSince.value || starting.value) {
-      // 还没播起来就失败了，由 start() 提示原因
+      // 协商阶段的错误由 start() 提示；协商成功却一直连不上，多半是线路或防火墙拦住了。画面留着，换条线路可以直接重试
+      if (state === 'failed') {
+        publisher.disconnect()
+        toast.error('没能连上直播服务器，请检查网络，或在高级设置里换条媒体线路')
+      }
     } else if (state === 'disconnected') scheduleReconnect(DISCONNECT_GRACE)
     else if (state === 'failed' || state === 'closed') scheduleReconnect()
   })
@@ -186,7 +224,7 @@ function createPublishSession() {
     try {
       await publish()
     } catch (reason) {
-      if (disposed || !reconnecting.value) return
+      if (disposed || !reconnecting.value || reason?.cancelled) return
       if (reason?.status === 401 || reason?.status === 403) {
         stop()
         toast.error(`直播已中断：${reason.message}`)
@@ -230,22 +268,30 @@ function createPublishSession() {
     try {
       await publisher.preview({ ...settings })
     } catch (reason) {
-      if (reason?.name !== 'NotAllowedError') toast.error(publisher.message.value || reason.message)
+      reportError(reason)
     }
   }
 
   async function start() {
     if (!canStart.value || disposed) return
+    const id = ++startId
     starting.value = true
+    // 上次没播成时临时关掉的声音要恢复，和声音设置里显示的一致
+    for (const source of Object.keys(publisher.audio)) publisher.setMuted(source, false)
     try {
       await publish()
       return !disposed
     } catch (reason) {
-      if (reason?.name !== 'NotAllowedError') toast.error(reason?.message || String(reason))
+      reportError(reason)
       return false
     } finally {
-      starting.value = false
+      if (id === startId) starting.value = false
     }
+  }
+
+  /** 主播自己取消的不用提示，例如关掉选择共享内容的窗口 */
+  function reportError(reason) {
+    if (!reason?.cancelled) toast.error(reason?.message || String(reason))
   }
 
   async function publish() {
@@ -268,11 +314,18 @@ function createPublishSession() {
     publisher.stop()
   }
 
+  /** 刷新或关闭页面时主动停播，服务器不用等连接超时 */
+  function stopOnExit() {
+    if (onAir.value) stop()
+  }
+
   onMounted(async () => {
+    window.addEventListener('pagehide', stopOnExit)
     await Promise.allSettled([refreshEndpoint(), publisher.enumerateDevices()])
   })
   onBeforeUnmount(() => {
     disposed = true
+    window.removeEventListener('pagehide', stopOnExit)
     window.clearTimeout(retryTimer)
   })
 
@@ -291,6 +344,7 @@ function createPublishSession() {
     onAir,
     live,
     liveSince,
+    liveElsewhere,
     locked,
     validTarget,
     sourceUrl,
